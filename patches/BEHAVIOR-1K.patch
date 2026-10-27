@@ -1,0 +1,18 @@
+diff --git a/OmniGibson/omnigibson/robots/tiago.py b/OmniGibson/omnigibson/robots/tiago.py
+index 4302ff81..9e0c1ed5 100644
+--- a/OmniGibson/omnigibson/robots/tiago.py
++++ b/OmniGibson/omnigibson/robots/tiago.py
+@@ -153,6 +153,13 @@ class Tiago(HolonomicBaseRobot, ArticulatedTrunkRobot, UntuckedArmPoseRobot, Act
+             **kwargs,
+         )
+ 
++    @property
++    def usd_path(self):
++        # momasplat: gated override to load the camera-offset-baked USD copy. Off unless env set.
++        import os as _os
++        _ov = _os.environ.get("TIAGO_MOMASPLAT_USD")
++        return _ov if _ov else super().usd_path
++
+     @cached_property
+     def arm_joint_names(self):
+         names = dict()

@@ -1,0 +1,64 @@
+diff --git a/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.cu b/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.cu
+index 0905b06..9a511ec 100644
+--- a/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.cu
++++ b/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.cu
+@@ -1,3 +1,4 @@
++#include <cstdint>
+ /*
+  * Copyright (C) 2023, Inria
+  * GRAPHDECO research group, https://team.inria.fr/graphdeco
+diff --git a/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.h b/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.h
+index 75258e9..dce2fed 100644
+--- a/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.h
++++ b/submodules/diff-gaussian-rasterization/cuda_rasterizer/backward.h
+@@ -1,3 +1,4 @@
++#include <cstdint>
+ /*
+  * Copyright (C) 2023, Inria
+  * GRAPHDECO research group, https://team.inria.fr/graphdeco
+diff --git a/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.cu b/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.cu
+index 5f4a9ce..f6fbabe 100644
+--- a/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.cu
++++ b/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.cu
+@@ -1,3 +1,4 @@
++#include <cstdint>
+ /*
+  * Copyright (C) 2023, Inria
+  * GRAPHDECO research group, https://team.inria.fr/graphdeco
+diff --git a/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.h b/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.h
+index 1380fc0..7228512 100644
+--- a/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.h
++++ b/submodules/diff-gaussian-rasterization/cuda_rasterizer/forward.h
+@@ -1,3 +1,4 @@
++#include <cstdint>
+ /*
+  * Copyright (C) 2023, Inria
+  * GRAPHDECO research group, https://team.inria.fr/graphdeco
+diff --git a/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.cu b/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.cu
+index 1507baf..4c27e4b 100644
+--- a/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.cu
++++ b/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.cu
+@@ -1,3 +1,4 @@
++#include <cstdint>
+ /*
+  * Copyright (C) 2023, Inria
+  * GRAPHDECO research group, https://team.inria.fr/graphdeco
+diff --git a/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.h b/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.h
+index bc3f0ec..c86772f 100644
+--- a/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.h
++++ b/submodules/diff-gaussian-rasterization/cuda_rasterizer/rasterizer_impl.h
+@@ -1,3 +1,4 @@
++#include <cstdint>
+ /*
+  * Copyright (C) 2023, Inria
+  * GRAPHDECO research group, https://team.inria.fr/graphdeco
+diff --git a/submodules/simple-knn/simple_knn.cu b/submodules/simple-knn/simple_knn.cu
+index e72e4c9..0446dd9 100644
+--- a/submodules/simple-knn/simple_knn.cu
++++ b/submodules/simple-knn/simple_knn.cu
+@@ -1,3 +1,5 @@
++#include <cstdint>
++#include <float.h>
+ /*
+  * Copyright (C) 2023, Inria
+  * GRAPHDECO research group, https://team.inria.fr/graphdeco

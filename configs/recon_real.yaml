@@ -1,0 +1,27 @@
+domain: real
+root: /data-local/arnavb21
+# Derived from real_bottle_pipeline/configs/{segmentation_real,scene_real}.yaml, which are the
+# configs that actually produced the live real artefacts.
+input_dir: ${root}/real_bottle_pipeline/processed
+raw_h5:   ${root}/real_bottle_pipeline/raw
+class_name: "milk bottle"
+scene:
+  colmap_dir:  ${root}/real_bottle_pipeline/processed/scene_colmap
+  out_splat:   ${root}/real_bottle_pipeline/processed/gsplat_scene
+object:
+  expect_ckpt: ${root}/scratchpad/realobj/sat_vp2_scaled.pt
+
+# REAL h5 frames are BGR on disk (see CLAUDE.md). Without this Step 0 swaps R and B.
+source_bgr: true
+
+# Camera intrinsics. ★ The object stage REQUIRES <input_dir>/intrinsics.json, and NO stage ever
+#   wrote it -- on the live tree it was hand-created in September, so a from-scratch run died at
+#   the object step with "Intrinsics JSON does not exist". `reconstruct` now writes it from here.
+#   Same numbers as K_ros in configs/real.yaml; keep the two in step.
+intrinsics:
+  fx: 1507.21
+  fy: 1508.42
+  cx: 960.0
+  cy: 540.0
+  width: 1920
+  height: 1080

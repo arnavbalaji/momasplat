@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.bak_*
+runs/
+# machine-specific export: a reference for resolving a version disagreement, not a recipe
+env/environment.yml
+# until submodules replace the symlinks (see docs/GIT_SETUP.md)
+third_party/

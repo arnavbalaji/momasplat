@@ -1,0 +1,101 @@
+"""Resolve a run config from base.yaml + <domain>.yaml + CLI overrides.
+
+Why this exists: a live sim config and a live real config were verified to have IDENTICAL key
+sets — the pipeline was always one pipeline. But every run hand-copied ~90 keys, which is how the
+repo ended up with 1580 near-identical YAMLs in v20_processed/gen_cfg/. Here the shared 90 live in
+base.yaml once, each domain supplies only its roots and the three flags that genuinely differ, and
+the run name derives the four output paths that must agree.
+"""
+from __future__ import annotations
+import copy, os, re, yaml
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIGS = os.path.join(HERE, "configs")
+_VAR = re.compile(r"\$\{(\w+)\}")
+
+
+def _deep_merge(a: dict, b: dict) -> dict:
+    """b wins. Nested dicts merge; lists replace wholesale."""
+    out = copy.deepcopy(a)
+    for k, v in b.items():
+        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else copy.deepcopy(v)
+    return out
+
+
+def _expand(node, vars_: dict):
+    if isinstance(node, str):
+        return _VAR.sub(lambda m: str(vars_.get(m.group(1), m.group(0))), node)
+    if isinstance(node, list):
+        return [_expand(x, vars_) for x in node]
+    if isinstance(node, dict):
+        return {k: _expand(v, vars_) for k, v in node.items()}
+    return node
+
+
+def load(domain: str, overrides: dict | None = None, run_name: str | None = None,
+         variant: str | None = None) -> dict:
+    """base.yaml + <domain>.yaml + (optional) <variant>.yaml + CLI overrides.
+
+    ★ A VARIANT IS THE SAME DOMAIN AGAINST DIFFERENT ARTEFACTS. The shipped real config points
+      at the artefacts WE built over months; `--variant real_scratch` points at the ones a
+      from-scratch `reconstruct` run produces, so the release can be exercised end to end
+      without a single hand-made file. It is a third merge layer, not a third domain: every
+      domain difference still lives in real.yaml / sim.yaml.
+    """
+    if domain not in ("sim", "real"):
+        raise SystemExit(f"domain must be 'sim' or 'real', got {domain!r}")
+    base = yaml.safe_load(open(os.path.join(CONFIGS, "base.yaml")))
+    dom = yaml.safe_load(open(os.path.join(CONFIGS, f"{domain}.yaml")))
+    cfg = _deep_merge(base, dom)
+    if variant:
+        vpath = os.path.join(CONFIGS, f"{variant}.yaml")
+        if not os.path.exists(vpath):
+            # Only generation variants -- the recon_* files are `reconstruct --domain` values,
+            # not variants, and listing them here sends people down the wrong path.
+            avail = sorted(f[:-5] for f in os.listdir(CONFIGS)
+                           if f.endswith(".yaml")
+                           and f[:-5] not in ("base", "sim", "real")
+                           and not f.startswith("recon_"))
+            raise SystemExit(f"momasplat: no variant config {vpath}. Available: {avail}")
+        cfg = _deep_merge(cfg, yaml.safe_load(open(vpath)) or {})
+    cfg = _deep_merge(cfg, overrides or {})
+    # ★ RECORD THE VARIANT IN THE CONFIG. Commands that derive a DEFAULT OUTPUT NAME need it,
+    #   and without it they cannot tell two variants of one domain apart. `object-poses` wrote
+    #   `obj_poses_anchorfree_sim_demo_8.npz` for BOTH the 4-demo and the full-capture sim trees
+    #   and the second silently overwrote the first (2026-10-26) -- the exact collision this
+    #   file already warns about for the run directory.
+    cfg["variant"] = variant
+    cfg = _expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE})
+
+    demo = (cfg.get("demo_names") or [cfg.get("default_demo")])[0]
+    cfg["demo_names"] = [demo]
+    # ★ THE VARIANT MUST BE IN THE RUN NAME. All four output paths below are derived from it, so
+    #   without the variant a from-scratch run writes into the SAME directory as the live-tree run
+    #   of that demo -- `runs/sim_demo_8` and `runs/real_demo_59` both already existed -- and the
+    #   two reconstructions' artefacts mix silently. The variant usually already begins with the
+    #   domain, so strip a redundant prefix rather than writing `sim_sim_scratch_demo_8`.
+    if run_name:
+        run = run_name
+    elif variant:
+        tag = variant if variant.startswith(domain + "_") else f"{domain}_{variant}"
+        run = f"{tag}_{demo}"
+    else:
+        run = f"{domain}_{demo}"
+    cfg["run_name"] = run
+
+    # ★ THE FOUR PATH KEYS THAT MUST AGREE. Cloning a config and updating only out_dir is the
+    #   classic failure: the IK writes to the old root and the compositor finds no robot frames.
+    out = os.path.join(cfg["root"], "runs", run)
+    cfg["out_dir"] = cfg["efs_out_dir"] = cfg["ik_root_out_dir"] = out
+    cfg["ik_unified_config"] = os.path.join(out, "config.yaml")   # points at ITSELF, by construction
+
+    cfg.pop("default_demo", None)
+    return cfg
+
+
+def write(cfg: dict) -> str:
+    os.makedirs(cfg["out_dir"], exist_ok=True)
+    path = cfg["ik_unified_config"]
+    with open(path, "w") as f:
+        yaml.safe_dump(cfg, f, sort_keys=True)
+    return path

@@ -1,0 +1,602 @@
+# Known issues
+
+What is broken, what is unverified, and what to check before trusting a result. Kept honest on
+purpose: most of these were found by running the pipeline from scratch rather than by reading it.
+
+Scientific caveats — where the implementation differs from the paper, and how far the numbers can
+be pushed — are in [DEVIATIONS.md](DEVIATIONS.md).
+
+---
+
+## Blocking
+
+### Real novel viewpoints do not generate — **FIXED 2026-10-19**
+
+> Resolved. The reachability probe now returns **4 of 4 poses reachable** (was 0 of 3), with the
+> object projecting to the centre of frame. Run `python scripts/fit_bridge.py` (below) and point
+> `sim3_json` at its output. The description that follows is kept because the failure mode is
+> instructive and because the *cause* explains several other symptoms.
+
+### What was wrong
+
+Every candidate base pose is rejected as unreachable, so a real run produces the origin episode
+and nothing else.
+
+**Cause** (measured 2026-10-19, three ways): the object centroid handed to the sampler is
+**5.19 m** from where the object physically is. The sampler picks each base pose by asking "what
+heading faces the object?", gets **+111.6°** where the robot's recorded heading is **−0.8°**, and
+so every candidate turns the robot ~112° away from the object. The reachability probe is then
+correct to reject all of them.
+
+Evidence:
+
+| check | result |
+|---|---|
+| `centroids.json` | `centroid_sim = (−1.51, +3.84, −2.73)` — **z is 2.7 m below the floor** |
+| proprioception | over the task the gripper is 0.44–0.69 m from the base at z 0.92–1.12 m |
+| sim, for contrast | `(1.20, 0.58, +0.87)` — 0.58 m away, on a table |
+
+Two independent defects in the scene→sim bridge produce it:
+
+1. **The only real Sim(3) was fitted on `demo_20` and is applied to `demo_59`.** Its own
+   provenance string says *"per-demo because odometry resets each episode"*.
+2. **`delta_scale` was taken from the config, not from the fitted Sim(3).** The config said 1.0,
+   the JSON said 1.0898 — about 9% of every real distance, dropped silently. Now fixed: the
+   fitted value wins and a disagreement is printed.
+
+`demo_59` cannot simply be refitted — its 158 stored scene poses are **all the identical camera
+pose** (parked base, zero parallax). A correct bridge needs the navigation demos from the same
+capture, which is what the from-scratch Steps 1–3 produce.
+
+> **Do not work around this by forcing base poses or hand-setting a yaw.** That is what produced
+> the showcase-video hacks. `python scripts/status.py` now flags an implausible centroid directly.
+
+**This is now a command**, because the transform it needs was never produced by any stage:
+
+```bash
+python scripts/fit_bridge.py --domain real --demo demo_59 --offset 22821 --scale 9.71
+#  -> CHECK: back-projected centroid is 0.183 m from the arm's eef (plausible)
+```
+
+> ⚠ Two different Sim(3)s exist here and they are easy to confuse. `reconstruct --step object`
+> builds the **object→scene** bridge (the paper's §6.3) and that works. The broken one is
+> **odometry→scene** — the file with `R_SIM_TO_COLMAP` — which maps the *robot's* frame to the
+> scene and which **no stage ever produced**; on the real capture it was hand-made in September.
+> `bridge` derives it from one registered scene camera plus head FK.
+
+> ⚠ `--offset` must be supplied. Three ways of deriving it automatically were tried and
+> measured wrong (see `momasplat/bridge.py`), and getting it wrong is *silent*. Find it by
+> comparing `rendered_robot/<demo>/<pose>/` filenames (local) with the scene-pose npz's
+> `frame_indices` (global).
+
+**The underlying reconstruction** does not need VGGT or a cross-demo Sim(3), and it is the
+cross-check to use on any bridge you fit.
+
+The camera→centroid *ray* is already correct — 6.02 COLMAP units from the scene camera, where
+proprioception puts the object 0.69–0.88 m away. So `centroid_world` is fine and only the
+COLMAP→odometry transform is broken. Rebuild that per demo from what is already recorded:
+
+```
+T_odom_cam     = T_odom_base(obs/base[k]) @ head_fk.t_base_xtion_optical(h1, h2, torso)
+p_cam_units    = inv(camtoworld) @ centroid_world
+centroid_odom  = T_odom_cam @ (p_cam_units / scene_units_per_metre)
+```
+
+At the one registered frame this lands **0.18–0.21 m** from the arm's eef (across the scale
+range), against **5.19 m** for the shipped value — and the implied base-heading error falls
+from ~112° to ~20°, which should let the reachability probe pass.
+
+Two things to get right when you repeat this:
+
+- **Compare against `arm_fk`'s eef, not `obs/left`.** Measured `|eef − obs/left| = 0.216 m`,
+  matching `TOOL_TO_EEF_TRANSLATION = 0.22058` exactly — `obs/left` is the *tool* frame.
+- **The local↔global frame offset is not `demo_start`.** For real demo_59 the globals
+  23207–23364 are locals **386–543** (offset 22821), not what `global_start_end_frames`'
+  `demo_start` (23203) suggests. Getting this wrong put the comparison at local 161 — *before*
+  the grasp — and made the result look twice as bad. Check the offset against the
+  `rendered_robot/` filenames before trusting any per-frame comparison.
+
+### Novel viewpoints can render the robot out of frame
+
+The reachability probe can pass, the IK can succeed, and the resulting view can still be
+useless — because nothing checks whether the **arm** is visible. Measured on a real run:
+
+| pose | base yaw | rendered robot coverage (mean / max) |
+|---|---|---|
+| origin | 0° | 7.04% / 9.68% |
+| novel | −19.6° | **1.72% / 3.37%** — unusable |
+| novel | −5.7° | **9.93% / 11.70%** — good, better than the origin |
+
+So novel viewpoints **do** work inside roughly ±6° of rendered base yaw; the head retarget is
+what would widen that envelope. Note also that a `yaw_clip_deg` of 15 let the −19.6° pose
+through, because the clipped quantity and the rendered `dyaw` differ by the ~8° offset
+described above — fix that and the clip means what its name says.
+
+**Cause: the head is never re-aimed.** The log shows the same head joints at both poses
+(`head override: h5=(0.7964, −0.7089) → override=(0.7964, −0.7089)`), so a 19.6° base rotation
+sweeps the camera off the task and the arm leaves the frame.
+
+> Judge this by the coverage number, not by what the robot render looks like. The robot layer
+> is rendered in an empty placeholder room — the real scene is composited in afterwards — so a
+> render showing bare floor and wall is normal and proves nothing on its own. The *origin*
+> pose, which reproduces the recording correctly, looks exactly the same.
+
+The retargeter *exists*: `_retarget_head()` in `sample_base_deltas_ik_perturbed.py`, with
+`head_retarget_mode` defaulting to `"full"`. But `SampleAndIKUnified`, which inherits from that
+class, reimplements the sample loop and **never calls it**. The same file already warns that its
+reimplemented loop silently dropped the torso delta once; the head retarget is the same mistake,
+uncaught. When a subclass reimplements a parent's loop, audit every feature the parent applied
+inside it.
+
+Two things to do: call `_retarget_head` from the unified loop, and add a robot-visibility gate
+beside the existing projection gate — the projection gate only checks where the *object* lands
+(it was dead centre for the bad pose above), and its bounds in `base.yaml` are much wider than
+the code's own defaults.
+
+### The gripper renders high on real data — **FIXED AND VERIFIED 2026-10-19**
+
+The real robot's head camera is tilted **+7.33°** from what the model assumes. Everything the
+model predicts therefore projects ~9 cm too high, which is the long-standing "gripper floats
+above the bottle" defect.
+
+Measured without needing to segment the arm: the gripper holds the bottle, so the true grasp
+point must project onto the bottle's own segmentation mask. Fitting a single head-tilt offset
+on 4 frames and testing on the rest:
+
+| | before | after |
+|---|---|---|
+| 4 fitted frames | 232 px | 37 px |
+| **79 held-out frames** | **231 px** | **41 px** |
+
+~9.2 cm → ~1.6 cm, and the hold-out matches the fit — a calibration, not a curve fit.
+
+> **Do not "fix the URDF" for this.** Simulation uses the same URDF and is already correct;
+> this is a property of the physical robot's head mounting. It is applied as
+> `head2_calib_deg: 7.33` in `configs/real.yaml` and defaults to 0 everywhere else.
+
+Ruled out along the way, with reasons: the **tool frame** (no offset along the tool axis helps —
+best fit 0.246 m still leaves ~200 px), and the **torso lift** (it raises the arm and the head
+camera equally, so it cancels in projection — the error is 232 px for every torso value).
+
+**Verified by rendering, not by the metric that was fitted.** The origin pose is the honest test:
+at `dx=dy=dyaw=0` a generated demo should reproduce the recording, so the recording is the
+yardstick and no segmentation or ground truth is needed.
+
+| frame | mean &#124;diff&#124; before | after | % pixels > 60, before | after |
+|---|---|---|---|---|
+| 20 | 12.1 | 13.8 | 4.0 | 5.2 |
+| 60 | 19.1 | 16.7 | 9.6 | 7.0 |
+| 100 | 22.4 | **15.3** | 11.2 | **5.7** |
+| 140 | 25.2 | **17.6** | 11.8 | **6.0** |
+
+(Frame 20 is before the grasp, where the arm is barely in frame.) By eye: before, the gripper
+floats above the bottle's cap at every frame of the carry; after, the fingers straddle the
+bottle at the label, matching the recording — and the difference map no longer shows two
+separated arm shapes.
+
+Two things are still visibly imperfect, and they are model fidelity rather than placement: the
+rendered forearm housing sits slightly closer to the camera than the real one, and the fingers
+render as two flat plates instead of closing around the bottle.
+
+Quick check that the calibration is actually live in a run — the IK log prints
+
+```
+[demo_59] pose_idx=0 head override: h5=(0.7964, -0.5809) -> override=(0.7964, -0.5809)
+```
+
+and `-0.7089 + 7.33° = -0.5810`. If you see `-0.7089`, it is not applied.
+
+### Historical detail: the eef frame is also wrong, by 7 cm
+
+In the three-layer composite the TIAGo gripper appears above the object, and its fingers render
+as two flat plates lying across it rather than closing around it.
+
+**Status: not root-caused.** An earlier explanation — "`obs/left` is the tool frame but the
+pipeline targets `left_eef_link`, 0.22058 m further out" — is **half right and the wrong half
+matters**. `obs/left` *is* the tool frame (it matches `arm_fk`'s tool frame to 0.82 cm over 158
+frames), but it is loaded and then **never read**: the IK target is the robot's own
+`left_eef_link` after the recorded *joint angles* are restored. So no 22 cm enters the IK target.
+
+`EEF_TARGET_FROM_ARM_FK=1` is therefore **not** the fix for this. It swaps OmniGibson's USD
+`left_eef_link` for `arm_fk`'s — both the eef — closing a 2.81 cm model gap. Useful, different.
+
+**MEASURED 2026-10-19 — what the error is, and what it is not.** Projecting the arm model into
+the recorded frames and comparing against the bottle's own segmentation mask (the gripper holds
+the bottle, so the true grasp point must project onto it):
+
+| frame | bottle mask centre | predicted gripper | error |
+|---|---|---|---|
+| 470 | (588, 748) | (540, 483) | 265 px, almost all vertical |
+| 490 | (587, 744) | (553, 523) | 221 px |
+| 510 | (609, 660) | (576, 430) | 230 px |
+| 530 | (775, 502) | (741, 299) | 203 px |
+
+**No offset along the tool axis can fix this.** Solving for the best-fit tool→grasp distance
+gives 0.246 m with a standard deviation of 0.003 — a tight, consistent fit that *still* leaves a
+~200 px residual. The error is ~10.5 cm **vertical** at 0.6 m, and the tool axis is roughly
+horizontal, so extending or shortening along it moves the arm sideways instead of down.
+
+**A real modelling error was found along the way, and it is not the cause.** `arm_fk` targets
+`left_eef_link` at 0.22058 m from the wrist — a frame that **does not exist in the URDF**
+(its own docstring says OmniGibson adds it at runtime). The URDF's actual
+`gripper_left_grasping_frame` is at **0.15057 m**, so the simulated gripper sits exactly 7.0 cm
+beyond the real one. `eef_target_grasp_frame` in `configs/real.yaml` switches to the URDF frame,
+but it is **off by default**: it moves the arm 7 cm sideways, does not reduce the vertical
+error, and pushed part of the arm out of frame.
+
+**Torso lift is ruled out structurally**: sweeping it over −0.15 to +0.10 m leaves the error at
+exactly 232 px, because it raises the arm and the head camera equally and cancels in projection.
+
+Still untested: an error in the arm chain's joint origins, a wrong sign or axis on the head pan
+/ tilt in `head_fk` (which would tilt the camera and shift everything vertically), or a genuine
+URDF-vs-real mismatch. The quickest way to split "arm is wrong" from "camera is wrong": project
+any point whose image position is known independently — the robot's own base edge is visible at
+the frame border in several demos. If that is also ~230 px off, the camera model is the problem.
+
+So the remaining defect is a genuine calibration problem in the vertical direction, not a
+frame-constant. Whoever picks this up should start from the table above rather than from a
+constant to tune.
+
+**The overlay test has now been run** (origin pose, real demo_59): the rendered robot mask,
+outlined on the *recorded* frame, **does not overlap the real arm** — IoU **0.013–0.070** across
+eight frames spanning the task. By eye the render sits above and to the left of the real arm.
+
+That settles **which layer is wrong: the robot layer, not the object.** A misplaced object can
+masquerade as a misplaced arm, and this rules that out.
+
+> Do not quote a pixel offset from that run. The signed offset measured there (dy = −15 ± 139 px)
+> used a colour-threshold "real arm" detector whose standard deviation exceeded its mean — the
+> signature of a detector locking onto the shelf rather than the arm. Segment the real arm
+> properly before quoting a number.
+
+**The simplest test, and the one to repeat after any calibration change:** generate at the
+*origin* pose and compare against the recording. At zero base delta the generated demo should
+reproduce the recorded frames, so any disagreement is pipeline error — and it needs no
+segmentation and no ground truth beyond the recording itself. Measured here: mean |diff| 24–31
+with 11–16% of pixels differing by more than 60, **concentrated on the arm** (the difference map
+shows the recorded arm and the generated arm as two separate bright shapes). The scene
+reproduces well; the object is close mid-task but ends in front of the tray rather than on it,
+which is the hand-fitted object-pose file rather than the arm.
+
+The best account of *why* remains the gripper's **orientation** in the robot model — the fingers
+render as two flat plates lying across the object — which needs arm calibration.
+
+When you repeat this: outline only (`drawContours`), never filled. A filled overlay hides the
+very thing it is meant to show.
+
+---
+
+## Fixed, but worth knowing about
+
+These all behaved as "the data is bad" until someone looked:
+
+| symptom | actual cause |
+|---|---|
+| `SyntaxError` running the CLI | a bare `python` is the **system** python (2.7 here). `conda activate momasplat_gen` first, or use `bin/momasplat`, which resolves the env itself |
+| a config change has no effect | stages **skip** demos whose outputs exist. Use `--force` |
+| segmentation dies instantly when detached | the mask-verification gate was a bare `input()` → EOFError |
+| splat training: "Missing `sparse/cameras.bin`" | COLMAP never ran — a missing shared library, logged only in `scene_colmap/sparse.log` |
+| COLMAP skipped, then training fails | a *failed* COLMAP run leaves a non-empty directory the "does a model exist?" test accepted |
+| `ImportError: cannot import name 'SceneManager'` | two different packages are both called `pycolmap`; see [INSTALL.md](../INSTALL.md) |
+| object reconstruction has no input | `per_object_wave()` was defined and never called, so `images_rgba_<i>` was never produced |
+| real colours look wrong | real h5 frames are **BGR**; `source_bgr` must be on for real domains |
+| the machine grinds to a halt | COLMAP took 57 of 64 cores; capped at 16 via `COLMAP_NUM_THREADS` |
+| a finished run leaves `h5_saved/` empty, exit code 0 | an episode-QC check compared a **real** episode against the **sim** demo of the same name (157 rows vs 299) and deleted all five. `episode_qc.py` hardcoded a sim path and overrode the caller's correct value |
+| splat training: `max(): Expected reduction dim ... numel() == 0` | COLMAP wrote **two** models and `sparse/0` was a 6-image / 4-point fragment while `sparse/1` had 258 images / 23,687 points. The scene stage now promotes the largest model |
+| object stage: `Intrinsics JSON does not exist` | `intrinsics.json` is **required and written by no stage** — it had been hand-created. Now written from the config |
+| object stage: `ModuleNotFoundError: lightglue` | missing from the merged env; see [INSTALL.md](../INSTALL.md) |
+| object stage: `OSError ... GLIBC_2.34` from open3d | a `try/except ImportError` guard that cannot catch a failing `dlopen` |
+| `bridge` says "TOO FAR — the bridge is wrong" on a correct bridge | its check read `<out_dir>/centroids.json`, written by a **previous** run — against a different scene that is a centroid from another reconstruction. It now prefers the §6.3-aligned object cloud and **prints which source it used** |
+| generation dies with `torch.OutOfMemoryError` during IK mid-run | another user took the card after you picked it. Check free memory **at the moment of launch**, and remember one IK lane needs ~19 GB |
+| a multi-pose run reports `N/N reachable`, renders every pose, then produces **only the origin** h5 | the COLMAP-frame cam-delta lookup missed its key and dropped the rest — `dropped N samples with no cam_pos_local`, one INFO line, exit code 0. Caused by the probe/render yaw offset. **Fixed and verified 2026-10-19**: pose 1 was probed at −12.12° and now renders at −12.1245° (it rendered at −20.38° before), so the key matches. The drop is also loud now |
+| generation dies in `pycolmap_scene/scene_manager.py` with `IOError('no cameras file found')` | the object model's `sparse/` directory is missing. The object step creates it only transiently (`sparse_aligned` → `sparse`, just before training). `reconstruct --step object` now guarantees it |
+| `reconstruct` refuses with "already holds a reconstruction" | **working as intended** *for a live tree.* A domain's `recon_*.yaml` writes into the tree that generation consumes; re-running stages there overwrites it and `--force` deletes stage outputs first. Copy the config, point it at a new directory (see `configs/recon_scratch_real.yaml` / `recon_scratch_sim.yaml`), or set `MOMASPLAT_ALLOW_INPLACE=1` if you really mean to rebuild. A tree **this CLI built itself** carries `.momasplat_tree.json` and is no longer refused — the first version of the guard only asked "does this look reconstructed", so it also blocked `--force` on the throwaway trees it had just created |
+| `step scene FAILED rc=1` after a splat that clearly trained | the splat is fine — check for `checkpoint-50000` and `output.zip`. The failure is the post-training pose-interpolation sub-step, which needs `scene_colmap/colmap/images`; gsplat's COLMAP reader falls back to a `frames/` directory this pipeline never creates. `reconstruct --step scene` now links it to `shared_frames_merged` first. **This failed silently on both domains for days** — nothing downstream reads the interpolated file, so only the exit code showed it |
+| `--force` changes nothing on the object step | `_OUTPUTS` held the literal `object_gsplat_results`, but the stage names its directory after its settings (`object_gsplat_results_iou_0.5_obj_0_`), so the pattern matched nothing — silently. Entries are globs now, `filtered_obj_*` is cleared too (`filter_frames.py` copies into `images/` without emptying it, so a re-run with a different frame selection trained on the **union** of both), and `--force` says so when it finds nothing to remove |
+| generation: `scene_poses_full_<demo>.npz` does not exist, although the scene step ran | `_write_scene_poses()` runs only when the scene step exits 0, and that step was exiting 1 for an unrelated post-training reason (row above). The stage was complete and unfinishable — re-running `--step scene` retrains the splat from zero. Finish it with **`reconstruct --step poses`**, which does the post-training work alone. A failing scene step now checks for a `checkpoint-*` and tells you which half failed |
+| object step: `estimate_sim3_from_cameras.py: Need at least 4 common camera poses. Got 2` | the §6.3 Sim(3) needs frames the **object BA and the scene COLMAP both registered**, and navigation frames — where the object is small and distant — are the ones the object BA drops. Measured on sim: 90 registered nav frames → 21 after the median-bbox filter → 13 submitted → **2** registered by the BA. Two reconstruction-config keys address it, and the stage prints this diagnosis itself on failure. **`nav_all_clips: true`** pools the registered nav frames of *every* clip instead of keeping only the best one (172 pooled → 25 submitted, which lifted the shared cameras 2 → 7). **`nav_from_man_approach: true`** additionally offers each manipulation demo's **own driving approach** — a moving camera watching a static object, in the same episode, already posed by the scene model — which is strictly better bridge data (264 pooled → 60 submitted, shared cameras **17**, 3D point pairs 4 → **318**, RANSAC inliers 1/7 → **12/17**). Then re-run `--step object --force` |
+| `object-poses` reports a middling IoU (0.3–0.6) and no slide position helps | **check the model's rotation before touching the placement.** The support-plane placement fixes position and scale and *inherits rotation* from the §6.3 Sim(3). Measured: real's object model stands **6.46°** off the scene vertical (§6.3 fit 31/31 inliers) and scores IoU 0.846; sim's stands **33.32°** off (1/7 inliers) and is capped at 0.544. A bottle stands up — a 33° tilt cannot be slid away at any position. The fix is upstream: give §6.3 more shared cameras (`nav_all_clips`, `nav_from_man_approach`) |
+| `object-poses` reports an object height that is wildly wrong (e.g. 0.92 m for a 0.2 m bottle) and IoU ≈ 0.08 | the up-direction used by the height solve was chosen by `UP @ (C - base) > 0`, which is dominated by the **horizontal** robot-to-object offset and so does not decide the vertical sign. Where it chose wrong, the projected top moved *down* the image and the bisection locked onto the singularity where the point crosses the camera plane (`v` = 1.5×10⁷). The sign is now chosen by its measured effect **in the image**, and the bisection bracket is shrunk until the whole interval stays in front of the camera |
+| `object-poses` refuses: "no object-reconstruction frame falls inside demo_X's manipulation window" | **working as intended, and it is the §6.2.2 frame budget, not your data.** 400 object frames spread over the demos in a run leaves some manipulation windows with none, and without a frame in the window there is no rotation to interpolate — so the command refuses instead of writing a hollow trajectory. Measured on the 4-demo real scratch tree: demo_59 got 12 frames in its carry and **demo_58 got 0**. To generate from a particular demo, make sure the object frame selection covers *its* window and re-run `reconstruct --step object` |
+| can I just flip the channels when exporting the sim video? | **no** — only the *scene* layer is swapped. The robot comes from Isaac and the object splat was trained on correct frames, so a global flip at export fixes the background and breaks the other two. Re-run prep (fixed) and retrain the scene splat |
+| a from-scratch **sim** composite renders the scene blue where the recording is warm wood | `preprocess_demos_parallel.py` had two frame writers and the colour fix had been applied to only one. `_write_padded_pngs` honours `source_bgr`; `_write_video` handed the raw h5 array to `cv2.VideoWriter`, which wants BGR. Real's h5 is already BGR so its branch is accidentally right; sim's is RGB, so `merged.mp4` — and therefore `shared_frames_merged`, the scene COLMAP and the **scene splat** — were built on swapped colour. Fixed. **Repairing an existing tree** needs prep re-run and the splat retrained (~7 h); the COLMAP model can be kept. The per-demo frames, the masks and the whole object pipeline are unaffected (`images_rgba_0` measures correct), so this does **not** explain the object bloat |
+| a run accepts no novel poses: `[REJ-STATS] draws=40 accepted=0 yaw_clip=40` | **the config and the bridge file disagreed about `delta_scale`, and different consumers believed different ones.** `base.yaml` carries 1.0 (correct only for a scene whose poses are already metric); a from-scratch bridge measures its own. `compute_centroids` has a guard and used the fitted 8.1, placing the centroid 0.29 m from the object; the sampler's anchor path used the config's 1.0 and landed **8 m** away — anchor (7.341, 5.955) against a true camera at (0.931, 0.749), which divided by 8.1 is (0.906, 0.735), a 2.6 cm match. Anchor and centroid 8 m apart ⇒ every candidate faces the wrong way ⇒ the yaw clip refuses all of them, with no error printed. Fixed: `generate` now takes `delta_scale` from the bridge file when the two disagree and says so. The **origin** pose does not use the probe, so it renders normally throughout |
+| the from-scratch **sim** object placement scored ~0.48–0.54, not ~0.85 | **FIXED 2026-10-22, and it was a one-line placement bug — not the object reconstruction.** `_support_plane_placement` computed the model's height as its extent along the **scene vertical**, once, on the **unrotated** model (`h_model = percentile(core @ up, 99) - percentile(core @ up, 1)`), and then `scale = H / h_model`. That equals the object's height only if the long axis already points up — and the upright prior *then* rotates the long axis onto the vertical, so a tilted model was scaled to make its foreshortened projection equal `H` and stood upright at that inflated size, growing by 1/cos(tilt). Real's long axis is 7.30° off vertical, so `h_model` is within **0.6%** of the long axis and the bug was **invisible** there (scale 1.399 against a correct 1.390); sim's is 73.68° off, `h_model` under-reads by **2.541×**, and the bottle rendered **69.2 cm** instead of 27.2. The scale is now solved **per candidate rotation** (`scale_for(R)`), so the height constraint applies to the model actually placed. Result, with no change to the object step: the sim model went 41.6 × 18.7 × 11.5 cm → **16.4 × 7.4 × 4.5 cm**, the solved height 2.2056 → 1.6324 units = **20.2 cm** at 8.1 u/m (a milk bottle), and the placement IoU **0.544 → 0.759**. Real regression-tested first and **unchanged at 0.850**. ★ Everything this row previously said — that the cause was §6.2, that densification was ruled out, that the §6.2 cloud 'is the blob' — was looking at the wrong stage; the shape ratios quoted there are real measurements but they were never the cause. What settled it was converting "renders as a smear" into **centimetres**. **Still open:** 0.759 is below real's 0.850, and the slide still runs well off the support-plane base, so the base position has its own residual error |
+| `momasplat verify` calls a pose **coherent** when the arm fills the frame | **Guarded 2026-10-22, after it gave a false pass.** The check measures the distance from the rendered object's centroid to the **nearest robot pixel**. That is meaningful while the robot occupies a normal share of the frame; once a base rotation swings the arm toward the camera and coverage doubles, *every* point is near the robot and the metric cannot fail. It scored two visibly broken poses at **21 px and 19 px** — better than a visibly good one at 47 px — with the bottle at the frame edge and unheld. **The tell was the inverted ranking: the two worst poses had the smallest gaps.** `verify` now prints robot coverage relative to the origin's and, above **1.4×**, returns `★ CANNOT JUDGE -- the arm fills the frame; LOOK at it` rather than a verdict. Cut calibrated on poses that were looked at: good 0.91/0.95/1.00×, broken 1.68/2.21/2.72×. ⇒ A pose can be **reachable** (IK solves, probe passes) and still be badly framed; those are different envelopes and only the first is automated |
+| `object-poses` warns that the placement slide hit its bound | the search box was a hardcoded ±0.8 **scene units** — 4.7 cm at one reconstruction's scale and 9.9 cm at another's. It is now ±2× the solved object height, searched coarse-to-fine. If it still hits the bound, the support-plane **base position** is wrong, and a large slide means the placement is not to be trusted however well it scores |
+| `object-poses` dies with `FileNotFoundError` on the `_supportscale` checkpoint | chicken-and-egg: this command *writes* that file and then tells you to point `object_ckpt` at it, so a config written in advance names a file that does not exist yet. It now falls back to the un-suffixed checkpoint and says so |
+| `conda env create -f env/environment-il.yml` fails: `No matching distribution found for imitation==0.0.1` | `conda env export` cannot tell a locally-installed editable package from a PyPI one, so it pinned **our own training repo** as a PyPI package — and `imitation` on PyPI is an unrelated project. The pin is gone; install the vendored copy afterwards with `pip install -e third_party/imitation`. Same trap as the two different packages named `pycolmap` |
+| the IL trainer dies on its second optimisation step | you installed the training repo from the GitHub URL that `pip freeze` emits, which fetches upstream and discards our four patches to it — one gates `torch.compile`'s CUDA-graph mode, which holds an output tensor across iterations and kills step two. Install `third_party/imitation` instead |
+| a config names a file in `scratchpad/` and you assume it is a hack | **check it against what the stage would write first.** `configs/real.yaml`'s scene-pose file was described as hand-authored for a month. `reconstruct --step poses` on the same tree produces a **bit-identical** file — same 158 frame indices, `camtoworld` max difference `0.0000000000`. It had been written by hand only because `_write_scene_poses()` did not exist yet. "No stage produces this" and "this file is wrong" are different claims, and the first does not imply the second |
+| a reconstruction stage runs for hours with no visible progress | `python scripts/status.py --recon <config>` reads the tree on disk at any moment: merged frames, masks, RGBA frames, COLMAP images/points, the newest splat checkpoint, frames submitted to and registered by the object BA, and how many cameras agree with the §6.3 Sim(3). It leads with whether the tree was built by this CLI, because the shipped domain configs point at trees that predate it and lay their artefacts out differently — a missing count there is not a missing stage |
+| `generate` crashes with `KeyError: 'cam_fwd_m'` | `metric_cam: true` on any domain but **real**. The keys lived only in `real.yaml`, and the metric-camera path read them in its *success* branch purely to print what the guesses had been — so a derived value depended on the existence of the guess it replaces. They are now in `base.yaml` and read with `.get()`, and if neither head FK nor a fallback is available the run stops with an explanation rather than a KeyError |
+| a `--variant` run and a plain run of the same demo overwrite each other | the run name was `<domain>_<demo>` regardless of the variant, and **all four** output paths derive from it — so a from-scratch run wrote into the live-tree run's directory (`runs/sim_demo_8` and `runs/real_demo_59` both already existed) and the two reconstructions' artefacts mixed silently. The default run name now carries the variant (`runs/sim_scratch_demo_8`) |
+| `verify` says "generated with `save_frames: false`" on a sim run | `save_frames` was off in `base.yaml` and on only in `real.yaml`, so the check this project advertises for novel-pose decoupling ran on real and refused on sim. It is now **on for both domains** (~380 MB per three-pose run; `--set save_frames=false` to turn it off). Runs made before that change still land here |
+| `show --domain X --variant Y` prints the config *without* the variant | it ignored `--variant` entirely — the one command whose job is to say what a run will read. Fixed |
+| a sim run reads a real run's object poses, or one variant reads another's Sim(3) | the default artefact names omitted the domain and the variant (`obj_poses_anchorfree_<demo>.npz`, `sim3_<domain>_<demo>.json`). Sim and real **share demo names**, and a variant is the same domain against a *different* scene, so both collide. Both defaults now carry the domain and the variant |
+| `object-poses` writes `..._supportscale_supportscale.pt` and reports `model scale 1.0000` | not idempotent: it appended the suffix to whatever checkpoint the config named, so once you had followed its own advice and pointed the config at the rescaled file, every re-run wrote another copy and left the config pointing at the previous one. It now strips the suffix before adding it, and writes nothing when the model needs no rescaling |
+| the 6.3 object→scene Sim(3) "succeeds" but the object renders tiny or in the wrong place | read the inlier count. On the from-scratch sim run it was **1 of 7**, and the aligned object cloud came out 0.131% of the scene's extent where a graspable object should be a few percent. The RANSAC now warns when fewer than half the cameras agree, and `reconstruct --step object` prints an automatic size check (calibrated: the good real fit scores 6.28%, this one 0.131%). A low inlier count means the transform is **unfitted**, not mis-scaled — too few cameras shared with the scene model, or shared ones spanning too short an arc. `momasplat object-poses` re-measures the object against the recorded mask and can absorb a bad scale, so **judge it by that IoU**, never by the Sim(3)'s own residual |
+| the generation pre-flight names one missing file, and there are several | the object-pose **coverage** check ran first and opens that npz, so it raised `FileNotFoundError` and reported a single line. Reordered — the path pre-flight now lists every missing input at once |
+| object step: "metadata.json lists no navigation demos" | §6.2.2 needs navigation frames for scale. On sim they are **not in the manipulation capture** — all 90 entries have no `task_type`, and the nav clips live in a separate `nav_e/` capture. A sim reconstruction must stage both |
+| at a novel viewpoint the gripper holds **air** — it reaches past the object — while the origin looks perfect | the novel camera rotates about a base point recovered from **guessed** head-camera offsets (see below). The error is **zero at dx=dy=dyaw=0** and grows with the move, so checking only the origin cannot see it, and neither can robot-coverage numbers. Run `python scripts/verify.py` |
+
+---
+
+## Defects that are invisible at the origin pose
+
+Found 2026-10-20. All are measured the same way: **the distance from the rendered object's
+centroid to the nearest rendered robot pixel** — the gripper holds the object, so in a correct
+composite the object sits on the robot. Calibrated on the origin pose, which is a known positive
+because it reproduces the recording; it scores 10–12 px. `python scripts/verify.py --run <name>`
+does this for a finished run.
+
+### 1. Measure it with the object layer, not a colour detector
+
+The compositor writes the object layer for every frame as
+`frames/<demo>/<pose>/<frame>_object.png` (RGBA). **Use it.** Segmenting the object by hue in the
+finished composite picks up the orange fruit, a red book and the yellow floor — it reported
+~82,000 "object" pixels against the bottle's ~25,000, scored the origin pose at 800 px instead of
+10, and produced two wrong conclusions in one morning: that a correct delivered video was broken,
+and that the head retarget below was the fix.
+
+### 2. The head retarget is *not* the fix for novel-pose decoupling
+
+It is tempting: the sampler retargets the head for each candidate base pose and captures
+`cam_pos_local` **after** that retarget, so the camera delta describes the retargeted camera,
+while `FREEZE_HEAD=1` renders the robot at the recorded head. That argument predicts freezing is
+harmful. Measured, it is the other way round:
+
+| rendered yaw | head frozen (default) | head retargeted |
+|---|---|---|
+| 0° (origin) | 12 px | 12 px (control) |
+| +4.5° | **23 px** | 373 px |
+| +6.4° | **68 px** | 307 px |
+| +7.2° | **81 px** | 317 px |
+| −11.3° | 434 px | **144 px** |
+
+Freezing wins across the usable envelope and loses only at −11.3°, which is outside it, so the
+default stays `1`. Note the error grows with yaw in **both** columns — that is the signature of
+the camera construction below, not of the head.
+
+### 2. The novel camera rotated about a guessed base position
+
+`_metric_novel_pose` builds the novel view by rotating the camera **about the robot's base**, and
+recovers the base by subtracting the head-camera offset. Those offsets were guesses, and one axis
+had no term at all:
+
+| | config | `head_fk` (exact) | error |
+|---|---|---|---|
+| forward | 0.15 m | 0.1915 m | +4.2 cm |
+| height | 1.30 m | 1.1812 m | −11.9 cm |
+| lateral | *no key existed* | 0.1046 m | the camera sat on the base's centre line |
+
+`head_fk.t_base_xtion_optical()` gives all three exactly from the recorded head joints and torso,
+so none of them needs to be guessed. `CAM_LAT_M` now exists and the CLI derives all three per
+demo, printing them and falling back loudly if forward kinematics is unavailable. Simulation does
+not use this path (`metric_cam` is off there).
+
+### 4. The arm-visibility gate does not catch this, and should not be switched on for it
+
+`arm_reject_enable` projects the end-effector path and rejects a pose that loses points the
+source view showed. It is off by default, and it is tempting to switch on. Calibrated against
+known-good and known-bad poses once the probe and rendered cameras agreed:
+
+| rendered yaw | EEF points lost | coherence | truth |
+|---|---|---|---|
+| −11.3° | 10% | 3.37 | **decoupled** |
+| +7.2° | 10% | 0.57 | good |
+| +6.4° | 12% | 0.48 | good |
+| +4.5° | **18%** | 0.16 | **best** |
+
+The worst pose loses the fewest points and the best loses the most — no threshold separates
+them. The gate asks whether the end effector is *in frame*; the failure was the layers
+decoupling, which is a camera-construction error. Use `verify` for coherence.
+
+## The same function in two places, and the fix lands in the wrong copy
+
+Three defects found on 2026-10-19 share one shape: **the feature exists, and the code path that
+runs is not the one that has it.**
+
+| feature | where it works | where it runs |
+|---|---|---|
+| `(dx, dy)` fallback in the cam-delta lookup | `pipeline-momasplat/colmap_deltas_from_sampler.py` | `3dmoma-action-generation/sample_and_ik_postprocess.py` — no fallback |
+| head retarget (`_retarget_head`) | computed by the parent sampler, returned as `head_1`/`head_2` | discarded by `FREEZE_HEAD`, which defaults to 1 |
+| arm-visibility gate | fully implemented in `sample_base_deltas_ik_perturbed.py` | `arm_reject_enable: False` in every config |
+
+Two of these cost ~13 minutes of inverse kinematics *per pose*, repeatedly, with the run exiting
+successfully. **When a fix does not appear to take effect, grep for a second definition of the
+function before re-deriving anything** — and check whether the feature is simply switched off.
+
+## Sim and real share demo names
+
+`demo_59` exists in both datasets — different episodes, different lengths, even a different
+coloured bottle. Anything that resolves a dataset path by demo **name** will silently cross the
+streams. This already destroyed one full generation run: a QC check hardcoded to the sim trim
+file judged a correct 157-row real episode against sim's 299 rows and deleted it.
+
+Before trusting a shared helper on real data, grep it for `v20_processed` and other sim paths.
+Watch for defaults of the form `os.environ.get("X", "<a sim path>")` — they look configurable
+and behave as hardcoded.
+
+## Unverified / provisional
+
+- **The scene has no single metric scale.** `SCENE_UNITS_PER_METRE` was a guess (9.71); measured
+  2026-10-19 from nav-demo COLMAP camera centres against the robot's own camera position
+  (`obs/base` + `head_fk`, proprioception only):
+
+  | nav demo | registered frames | units / metre |
+  |---|---|---|
+  | demo_46 | 107 | **8.67** |
+  | demo_120 | 108 | **11.31** |
+
+  Two nav demos of the *same scene* disagree by **30%**, and head motion does not explain it
+  (pan varies 0.2–0.4°). The old guess sits between them — it was not so much wrong as falsely
+  precise. Quote 8.7–11.3, or derive it per demo from that demo's own anchor frame. This is the
+  same "metric scale is not identifiable on this capture" result as §6.2/§6.3, now measured on
+  the *scene* reconstruction rather than the object one.
+
+  **Measured again on the from-scratch reconstruction.** Same method on `runs/scratch_real`'s
+  own scene COLMAP:
+
+  | region | method | units / metre |
+  |---|---|---|
+  | demo_46 (nav) | 110 paired frames, COLMAP centres vs forward kinematics | **16.00** |
+  | demo_120 (nav) | 110 paired frames, COLMAP centres vs forward kinematics | **21.28** |
+  | demo_59 (manip) | object height from the support plane ÷ a 0.20 m bottle | **16.97** |
+
+  The demo_59 figure uses no navigation data at all: the support-plane placement makes the
+  bottle 3.3950 scene units tall, and the bottle is about 0.20 m. It agrees with demo_46's
+  navigation-derived 16.00 to **6%** — two independent methods.
+
+  These are not noise: the scratch numbers are 1.85× and 1.88× the live tree's for the *same two
+  demos*, so each reconstruction is internally consistent and both carry the same ~30%
+  navigation-to-navigation spread.
+
+  **And it is the capture, not the method — measured on sim 2026-10-21.** The same measurement on
+  the from-scratch *sim* reconstruction, whose two navigation clips drive through the same scene:
+
+  | nav clip | registered frames | Umeyama | path-length ratio | median pairwise ratio |
+  |---|---|---|---|---|
+  | demo_200 | 118 | **8.08** | 8.34 | 9.23 |
+  | demo_201 | 132 | **7.78** | 8.63 | 9.17 |
+
+  The two clips agree to **3.7%**, against real's 30%. On sim the robot's own camera pose is also
+  recorded (`obs/cam_pose`), and forward kinematics from `obs/base` + `obs/head_joints` +
+  `obs/torso` agrees with it to **3.2 cm** over 250 frames — which independently validates the FK
+  chain the real path depends on and has no such check for. So quote a range on real because that
+  capture earns one, not because the estimator is weak.
+
+  **Do not try to fit the odometry→scene Sim(3) from a navigation demo's camera centres.** It is
+  the obvious upgrade over the single registered camera `momasplat bridge` uses, and it is wrong:
+
+  | fitted on | cameras | Umeyama scale | residual | reproduces the *other* clip |
+  |---|---|---|---|---|
+  | demo_200 | 118 | 8.078 u/m | 7.3 cm | 9.8 cm |
+  | demo_201 | 132 | 7.775 u/m | 7.3 cm | 8.4 cm |
+
+  Those two fits differ by a **154.67° rotation** and 2.58 m of translation, and each still
+  reproduces the other clip's cameras to under 10 cm. A drive is nearly a straight line — the
+  camera centres' singular values are 36.05 / 5.86 / 1.48 — so rotation about the drive axis is
+  unconstrained, and a held-out clip driving down the same corridor cannot detect it. Constraining
+  it with the cameras' *orientations* does not rescue it either: a two-sided fit (plus a constant
+  87° optical-vs-ROS axis correction) only moves the per-frame rotation residual from 24.1° to
+  14.1°. **One camera's full pose determines the rotation exactly; a hundred centres do not.**
+
+  The same camera cloud does pin one thing superbly, and that is the half worth using: the base
+  drives on a floor, so the centres are coplanar and the *smallest* right-singular direction is
+  `scene_up` — out-of-plane rms 0.148 u (1.8 cm), and the two clips' normals agree to 4.75° and
+  3.95°. Ask which directions your data constrains before choosing an estimator.
+
+  > An earlier version of this table listed demo_59 at **11.68**, derived from the §6.3-aligned
+  > object cloud's depth. That is withdrawn: the pooled §6.3 placement is itself 106–300 px off
+  > (see the object-placement section), so a number derived from it measures nothing. Quote a
+  > range, and measure the scale at the demo you are generating.
+
+  **So: measure the scale at the demo you are generating.** `momasplat bridge --scale` is
+  per-demo for exactly this reason. Note that the bridge's own centroid-to-eef check is *flat*
+  in scale (0.321 / 0.274 / 0.270 / 0.291 / 0.348 m at 9.71 / 11.68 / 13.48 / 16.0 / 21.28), so
+  it cannot choose the scale for you — use it only as a sanity gate.
+
+  **A third estimate, from the object's own size.** The §6.3-aligned object cloud has an inlier
+  extent of 2.19 units on its longest side. A milk bottle is ~0.20 m tall, which implies
+  **~11.0 units/m** — agreeing with demo_120 and disfavouring demo_46 (which would make the
+  bottle 0.25 m). Size is a physical invariant and does not depend on the object's position, so
+  it is the better discriminator of the three. Measure the real bottle and it stops being an
+  estimate at all.
+
+  > Trim before quoting any extent: the raw VGGT cloud spans 8417 × 17179 × 49113 units because
+  > of outliers. The numbers above are 90th-percentile trimmed.
+
+  The camera height/forward offsets (1.30 m / 0.15 m) are still guesses. `head_fk` gives the
+  camera pose exactly from the recorded head joints and torso; use it instead.
+
+  > Only 2 of the 5 nav demos could be used — `demo_121`, `demo_123` and `demo_124` have **no
+  > `obs/base`** at all. Check for the key before assuming a demo can contribute.
+- **The real object poses are a hand-fitted file**, not pipeline output —
+  `real_obj_poses_demo_59_sat.npz.bak`. This is the last remaining hack.
+
+  **It is removable, and the obstacle is not the capture — it is pooling.** The §6.2.2 frame
+  budget is 400 frames per object. Spread across 90 demos that gives ~4 frames each, which is
+  why an earlier analysis found a mean of 0.81 manipulation anchors per demo with 34 of 90 at
+  zero, and concluded the carry could not be reconstructed. Spread across the 4 demos of a
+  focused run, the same budget put **12 registered frames inside demo_59's manipulation span** —
+  ample for the SLERPed §6.4 carry.
+
+  All three ingredients now exist:
+
+  | piece | where it comes from |
+  |---|---|
+  | placement | `centroid_sim` from `python scripts/fit_bridge.py` — lands 0.183 m from the arm's eef |
+  | rotation | pure VGGT over the 12 registered manipulation frames, SLERPed (§6.4) |
+  | position | ray through the recorded mask centroid at depth `f·H / mask_height` |
+
+  > One thing not to "fix" along the way: §6.3 placement triangulates mask rays from the
+  > approach prefix, which needs a *moving* camera watching a static object. demo_59's base is
+  > parked, so its scene poses being one camera pose repeated 158 times is **correct** — the
+  > camera genuinely does not move. For a parked-base demo the placement comes from the
+  > centroid above instead.
+
+  Remaining work is porting the pose builder off its hardcoded paths, then verifying by
+  rendering the object mask against the **recorded** mask (IoU plus centroid offset in pixels),
+  never against a prediction.
+- **Anchor-free object poses cover 24 of 90 sim demos**, and on real only `demo_59`. A demo
+  outside that set used to produce nothing while exiting 0; `python scripts/list_demos.py` now lists
+  what is actually covered and the pre-flight refuses the rest.
+- **The reachability probe and the renderer still disagree on base yaw by ~8°.** The probe
+  tests at the absolute heading that faces the object; the renderer places the base at
+  `anchor_yaw + dyaw`. Measured: probed −12.14°, rendered −20.38°. It no longer blocks —
+  the IK succeeds at a 15° envelope, which has slack — but it is the same class as the bug
+  that used to make this 118° and will reappear if the envelope is widened.
+
+  The fix is one line in `sample_and_ik_unified.py` — define the perturbation about the
+  *recorded* anchor, `dyaw = yaw_sample − anchor_yaw_recorded`, so that
+  `anchor_yaw + dyaw == yaw_sample` by construction and the two cannot drift apart. The current
+  form subtracts a *camera* yaw and then corrects with a shift, which is where the slack enters.
+  It is not applied because it changes the simulation path too, and simulation currently works;
+  do it with an A/B on one sim demo rather than as a drive-by edit.
+
+- **`--gpu N` did not actually pin the run to one GPU.** It set only `gsplat_cuda_device`,
+  which the splat renderer honours — but Isaac/OmniGibson enumerates CUDA itself and ignores
+  that key. Measured on a shared machine: a run launched with `--gpu 3` put **21.4 GB on GPU 0
+  and a 134 MiB context on all eight cards**, three of them another user's. `--gpu` now also
+  sets `CUDA_VISIBLE_DEVICES`, so the run sees exactly one card (as `cuda:0`). If you pin a run
+  on a shared box, check with `nvidia-smi --query-compute-apps=pid,used_memory,gpu_uuid` rather
+  than trusting the flag.
+
+- **The per-pose video step used to dominate the run.** The pipeline writes its own preview
+  video per pose, and it preferred **libvpx-vp9**: measured at over 15 minutes at ~345% CPU for
+  one 454-frame 1080p pose — longer than the IK and compositing it follows, for a video that is
+  the *simulator render*, not the generated demo. It now prefers H.264 (seconds);
+  `MOMASPLAT_VIDEO_CODEC=vp9` restores the old order. Its last-resort fallback writes with
+  OpenCV's `mp4v` fourcc, which plays as a green screen — that path now warns loudly.
+
+- **A pose that fails IK partway produces nothing.** Observed on a 4-pose sim run: the two
+  poses whose IK stalled (342 and 84 of 454 frames, at −31° and −13° yaw) wrote **no h5 at all**,
+  while the two that completed did. So a too-wide sampling envelope does not merely degrade
+  quality — it silently halves your yield. `python scripts/status.py` shows the per-pose frame
+  count, which is how to spot it while the run is still going.
+
+- **The reachable envelope and the well-framed envelope pull in opposite directions**, and
+  `uniform_range` (a single isotropic number) cannot express that. Measured on real demo_59,
+  five poses from one run:
+
+  | translation | \|dxy\| | base yaw | frames done | robot coverage | IK failures |
+  |---|---|---|---|---|---|
+  | −0.07, **+0.16** | 17.8 cm | −5.1° | 35 of 157 | **14.8%** | 15+ |
+  | −0.08, **+0.09** | 12.0 cm | −5.7° | 137 of 157 | **10.8%** | 10 |
+  | origin | 0 | 0° | 157 | 7.0% | 0 |
+  | −0.03, −0.07 | 7.1 cm | −3.7° | 157 | 4.1% | 0 |
+  | −0.14, −0.03 | 13.9 cm | −19.6° | 157 | 1.8% | 0 |
+
+  Moving **+y**, toward the object's side, brings the arm into frame but strains the reach
+  envelope; moving away is perfectly reachable and hides the arm. Note also that failures track
+  *translation direction*, not rotation — the −19.6° pose had zero IK failures and still gave
+  the worst picture, while a 12 cm +y move had ten. Sample direction-aware, or score both
+  reachability **and** robot visibility before committing a pose to IK.
+
+- **Sampling envelopes.** `yaw_clip_deg` was meaningless until 2026-10-19 (it was computed from
+  the delta as if it were a position, and against an absolute bearing rather than a change), so
+  it had to be disabled — which let through a 24.5° turn that put the task out of frame. It now
+  means what it says and is set to 15°, measured. Re-check this on any new capture.
+- **Fastvggt runs on torch 2.6.0** while upstream pins 2.3.1, so that one environment covers
+  everything. Smoke-test it before trusting a batch.

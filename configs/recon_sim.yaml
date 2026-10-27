@@ -1,0 +1,28 @@
+domain: sim
+root: /data-local/arnavb21
+# ★ The sim scene/object were built before this CLI existed and their original configs are GONE —
+#   only the consumed paths survive in generation YAMLs. These are reconstructed from those paths
+#   and from the artefacts on disk, so a from-scratch sim run is REPRODUCING a known-good result.
+input_dir: ${root}/v20_processed
+raw_h5:   ${root}/newest_dataset/V20_src
+class_name: "milk bottle"
+scene:
+  colmap_dir:  ${root}/nave_scene_colmap
+  out_splat:   ${root}/nave_scene_splat
+object:
+  expect_ckpt: ${root}/v20_processed/object_gsplat_results_iou_0.5_obj_0_v20c/ckpts/ckpt_bridgescale.pt
+
+# Sim frames are genuinely RGB.
+source_bgr: false
+
+# Camera intrinsics. ★ The object stage REQUIRES <input_dir>/intrinsics.json, and NO stage ever
+#   wrote it -- on the live tree it was hand-created in September, so a from-scratch run died at
+#   the object step with "Intrinsics JSON does not exist". `reconstruct` now writes it from here.
+#   Same numbers as K_ros in configs/sim.yaml; keep the two in step.
+intrinsics:
+  fx: 1554.6557812894976
+  fy: 1554.6557812894976
+  cx: 960.0
+  cy: 540.0
+  width: 1920
+  height: 1080

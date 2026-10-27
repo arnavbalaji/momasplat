@@ -1,0 +1,72 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# RECONSTRUCTION defaults, shared by sim and real (walkthrough Steps 0-3).
+#
+# ★ THE ENV MERGE PAYS OFF HERE. The working configs named FOUR different envs —
+#   colmap_env: moma, nerf_env: gsplat_wg_og, gsam_env: moma, sam2_env: sam2,
+#   plus fastvggt for the object filter. All five are now `momasplat_gen`.
+#   (colmap needs the binary AND pycolmap in the same env; momasplat_gen has both.)
+# ─────────────────────────────────────────────────────────────────────────────
+env_name: momasplat_gen
+repo: ${repo_root}/third_party/pipeline-momasplat
+# Only a hint. If this path does not exist, $CONDA_EXE, then PATH, then the usual install
+# locations are tried, so the repo works on a machine that is not this one.
+conda_bin: /data-local/arnavb21/miniconda3/bin/conda
+cuda_devices: "0"
+
+paths:
+  epic_fields_code_dir: ${repo_root}/third_party/epic-fields-code
+  gsam_repo_dir:        ${repo_root}/third_party/pipeline-momasplat
+  gsam_work_dir:        ${repo_root}/third_party/Grounded-SAM-2
+  gsam_script_path:     ${repo_root}/third_party/pipeline-momasplat/grounded_sam2_local_multiclass.py
+  sam2_repo_dir:        ${repo_root}/third_party/sam2-momasplat
+  sam2_work_dir:        ${repo_root}/third_party/sam2-momasplat
+  # ★ lives at the REPO ROOT, not under data/ where the script's default looks
+  pack_rgba_script_path: ${repo_root}/third_party/pipeline-momasplat/pack_rgba_parallel.py
+  # Object stage: each sub-stage runs with its own script dir as cwd.
+  rename_script_dir:      ${repo_root}/third_party/pipeline-momasplat
+  sim3_script_dir:        ${repo_root}/third_party/pipeline-momasplat
+  trainer_script_dir:     ${repo_root}/third_party/object-gsplat/examples
+  interpolate_script_dir: ${repo_root}/third_party/pipeline-momasplat/object_registration_utils
+  vggt_script_dir:        ${repo_root}/third_party/Fastvggt
+
+segment:
+  center_crop_colmap: false     # paper-faithful; centre-crop is Path A
+  skip: ""                      # GroundingDINO detect + SAM2 track + postprocess
+  use_box_prompt: true          # GSAM emits BOXES; false is for hand-clicked POINT prompts
+  num_objects: 1
+
+scene:
+  method: "wild-gaussians"      # §6.1.3
+  center_crop_colmap: false
+  parallel: true
+  skip: ""
+  filter_skip_demos: false      # ★ _write_filtered_split_lists is NOT DEFINED in this checkout
+  nerfbaselines_backend: python
+
+object:
+  object_index: 0
+  iou_threshold: 0.5            # ★ DEVIATION: §6.2.2 says 0.8. See DEVIATIONS.md
+  skip: ""                      # "" = filter + vggt + sim3 + gsplat + interpolate
+  use_ba: true
+  center_crop: true             # ★ NOT in the paper, but FUNCTIONALLY NECESSARY on real data:
+                                #   uncropped the object is ~60x60 px after VGGT's downsample and
+                                #   19/400 frames register. See docs/DEVIATIONS.md.
+  global_json: global_start_end_frames.json
+  keep_first_frame_per_demo: true
+  keep_last_frame_per_demo: true
+  data_factor: 1
+  max_steps: 60000
+  # nav_demo is DERIVED from <input_dir>/metadata.json -- set it here only to override.
+  # ★ §6.2.2: nav frames are REQUIRED. A parked base during manipulation gives no baseline,
+  #   so without them the object reconstruction has no scale.
+  # nav_demo: [demo_46, demo_120]
+  sim3_output_subpath: sim3_results
+  aligned_subfolder:   colmap_object_aligned_sim3_pose_only
+  object_result_dir:   object_gsplat_results
+  colmap_path:    scene_colmap
+  metadata_json:  metadata.json
+  intrinsics_json: intrinsics.json
+  il_frames_subdir: il_frames_padded
+
+# Step 0 worker cap. The script defaults to nproc (shared machine — don't).
+prep_workers: 8

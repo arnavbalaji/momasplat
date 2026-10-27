@@ -1,0 +1,110 @@
+# REAL domain — the real-world milk-bottle capture.
+domain: real
+root: /data-local/arnavb21
+
+# --- DOMAIN DIFFERENCES ------------------------------------------------------
+real_scene: true
+# ★ The real splat is in COLMAP units, and its vertical is [-0.0164, 0.9768, 0.2137] -- nearly +Y,
+#   not +Z. Adding a base delta in METRES to a COLMAP-unit position, and rotating about +Z, shrinks
+#   a 12 cm base move to 1.2 cm and turns a yaw into a tilt about a near-horizontal axis. That bug
+#   is real and the fix (metric_cam) is correct; the CONSTANTS below are the provisional part.
+metric_cam: true
+# ★ MEASURED 2026-10-19 (was a guess). Nav-demo COLMAP camera centres vs the robot's own
+#   camera position from obs/base + head_fk: demo_46 -> 8.67, demo_120 -> 11.31 units/m.
+#   TWO NAV DEMOS OF THE SAME SCENE DISAGREE BY 30%, so this is a midpoint, not a constant.
+#   See docs/KNOWN_ISSUES.md. Deriving it per-demo from that demo's own anchor is the fix.
+scene_units_per_metre: 9.71
+scene_up: [-0.0164, 0.9768, 0.2137]
+# ★ STILL GUESSES. head_fk.t_base_xtion_optical() gives the camera pose exactly from the
+#   recorded head joints + torso, so these two should be replaced by it rather than tuned.
+cam_height_m: 1.30
+cam_fwd_m: 0.15
+# ★ Target the REAL robot's grasp point, not OmniGibson's runtime `left_eef_link`.
+#   OG adds left_eef_link 0.22058 m from the wrist; it is NOT in the URDF. The URDF's
+#   `gripper_left_grasping_frame` is 0.15057 m out. Driving both from the same recorded joint
+#   angles puts the SIMULATED gripper 7.0 cm beyond the real one -- the "gripper floats above
+#   the bottle" defect. The 7.0 cm is read from the URDF chain, not fitted.
+# ★ OFF. The 7.0 cm below is a REAL modelling error (verified against the URDF), but it is
+#   NOT the cause of the visible gripper offset -- see docs/KNOWN_ISSUES.md. Turning it on
+#   moves the arm sideways by 7 cm and does not reduce the ~10.5 cm VERTICAL error, and it
+#   pushed part of the arm out of frame. Leave it off until the vertical error is understood.
+eef_target_grasp_frame: false
+
+# ★ HEAD-TILT CALIBRATION FOR THE PHYSICAL ROBOT. MEASURED 2026-10-19, VALIDATED ON HOLD-OUT.
+#   The rendered gripper sat ~9 cm above the real one. Measured by projecting the arm model
+#   into the recorded frames and comparing with the bottle's own SAM2 mask (the gripper holds
+#   the bottle, so the true grasp point must project onto it):
+#       no correction          231 px error, essentially all vertical
+#       best tool-axis offset  still ~200 px  -> NOT a frame-length problem
+#       head_2 += 7.33 deg      37 px on the 4 fitted frames
+#                               41 px on 79 HELD-OUT frames   (~9.2 cm -> ~1.6 cm)
+#   The hold-out matches the fit, so this is a calibration of the PHYSICAL robot's head
+#   mounting -- not a URDF bug. Sim uses the same URDF and is already correct, so this is
+#   real-only and defaults to 0 elsewhere.
+head2_calib_deg: 7.33
+
+# ★ NOT the gripper anchor -- see the note in configs/sim.yaml. This toggles only where the
+#   robot BASE is placed in the simulator; real takes its placement from the solved fit instead
+#   of the anchor pass. Nothing in this release reads `obs/left`.
+disable_anchor_placement: true
+
+# --- scene -------------------------------------------------------------------
+scene_checkpoint: ${root}/real_bottle_pipeline/processed/gsplat_scene/checkpoint-50000
+scene_colmap_dir: ${root}/real_bottle_pipeline/processed/scene_colmap/colmap
+scene_images_dir: ${root}/real_bottle_pipeline/processed/shared_frames_merged
+# ★ THIS USED TO POINT AT A HAND-AUTHORED FILE IN scratchpad/, AND IT TURNED OUT NOT TO BE A
+#   HACK AT ALL. Measured 2026-10-21: `reconstruct --step poses` on this very tree writes a file
+#   that is BIT-IDENTICAL to it -- same 158 frame indices, camtoworld max |diff| 0.0000000000.
+#   The old file predates `_write_scene_poses()`, so it was authored by hand only because no
+#   stage existed to write it. demo_59's base is parked, so the one scene camera registered
+#   inside its window (global 23364) is the camera for the whole episode, and both files say so.
+#   ⇒ configs/real.yaml now names TWO hand-made files, not three.
+scene_poses:      ${root}/real_bottle_pipeline/processed/scene_poses_full_demo_59.npz
+
+# --- object ------------------------------------------------------------------
+# ★ object_data_dir MUST be a 1920x1080 image dir. get_intrinsics() rescales the
+#   camera to whatever images are on disk, so a 768-crop dir yields fx=602 instead
+#   of 1507 and the object renders ~330 px off with IoU 0.038 at EVERY yaw — which
+#   reads as a rotation bug and is not one.
+# ★ object_poses is the PRE-HACK file. The showcase-video npz had a hand-authored
+#   vertical correction and a gripper-ride baked in; both are removed for release.
+#   Replacing this with the anchor-free builder's output is an OPEN release task.
+object_sources:
+  - object_ckpt:     ${root}/scratchpad/realobj/sat_vp2_scaled.pt
+    object_data_dir: ${root}/scratchpad/realobj/nav122
+    object_poses:    ${root}/scratchpad/real_obj_poses_demo_59_sat.npz.bak
+
+# --- source demos / frame ranges ---------------------------------------------
+h5_demo_dir:       ${root}/real_bottle_pipeline/raw
+source_h5_dir:     ${root}/real_bottle_pipeline/raw
+start_stop_json:   ${root}/real_bottle_pipeline/processed/global_start_end_frames.json
+ik_start_end_json: ${root}/real_bottle_pipeline/processed/start_end_frames.json
+intrinsics_json:   ${root}/real_bottle_pipeline/processed/intrinsics.json
+il_frames_dir:     ${root}/real_bottle_pipeline/processed/il_frames_padded
+# ★ ODOMETRY -> SCENE Sim(3). THIS IS PER DEMO -- odometry resets every episode -- so a
+#   config cannot hold one value for the whole capture. Build it for the demo you are
+#   generating and point this key at the result:
+#       bin/momasplat bridge --domain real --demo demo_59 --offset 22821 --scale 9.71
+#   The file below was produced by exactly that command. The old shipped bridge
+#   (real_sim3_demo_20.json) was fitted on demo_20 and used cross-demo, which put the
+#   object centroid 4.87 m from the hand and made every novel viewpoint unreachable.
+sim3_json:         ${root}/runs/sim3_real_demo_59.json
+cam_offset_json:   ${root}/v20_processed/cam_offsets/cam_offset.json
+cam_extrinsics_json: null
+
+K_ros:
+  - [1507.21, 0.0, 960.0]
+  - [0.0, 1508.42, 540.0]
+  - [0.0, 0.0, 1.0]
+
+default_demo: demo_59
+
+# --- sampling envelope -------------------------------------------------------
+# ★ MEASURED 2026-10-18: at uniform_range 0.30 the sampler drew |dxy| of 23.1 / 30.3 / 20.0 cm and
+#   NONE were reachable. Two of the three passed 5 of 6 probes and failed only at the LAST frame,
+#   where the arm is fully extended placing the bottle — i.e. the real arm's envelope is tighter
+#   than sim's, and the binding constraint is the end of the demo, not the start.
+#   (September's 26 cm pose only "worked" because reachable was forced true; it then hit
+#   POSE-ABANDON after 40 consecutive IK failures. The probe is right; the old hack was wrong.)
+uniform_range: 0.18
+num_samples: 4          # more draws, so 2-3 survive the reachability gate

@@ -1,0 +1,255 @@
+diff --git a/eval/eval_custom_colmap.py b/eval/eval_custom_colmap.py
+index 13eefab..214cabd 100644
+--- a/eval/eval_custom_colmap.py
++++ b/eval/eval_custom_colmap.py
+@@ -480,6 +480,8 @@ def parse_args():
+     parser.add_argument("--max_conf_thresh", type=float, default=99.5, help="Maximum depth confidence threshold (overridden by percentile if not None)")
+     parser.add_argument("--sample", action="store_true", help="Whether to randomly sample images")
+     parser.add_argument("--sampling_rate", type=int, default=1, help="Sampling rate if --sample is set (e.g. 8 means use every 8th image)")
++    parser.add_argument("--nav_demo", type=str, nargs="+", default=None, help="Nav demo name(s); their frames are always kept when capping to --max_frames (they are the object<->scene bridge)")
++    parser.add_argument("--max_frames", type=int, default=400, help="Max frames fed to VGGT; nav frames preserved first, manip uniform-subsampled to fill the rest")
+     parser.add_argument("--use_shared_camera", type=bool, default=True, help="Whether to use a shared camera for all images in COLMAP export (if False, each image gets its own camera)")
+     crop_group = parser.add_mutually_exclusive_group()
+     crop_group.add_argument(
+@@ -552,10 +554,14 @@ def resolve_reconstruction_intrinsics(
+                 original_K, coords_np[index], model_size=model_size
+             )
+         else:
+-            result[index, 0, 0] = fx * (coords_np[index, 2] / coords_np[index, 4])
+-            result[index, 1, 1] = fy * (coords_np[index, 3] / coords_np[index, 5])
+-            result[index, 0, 2] = cx * (coords_np[index, 2] / coords_np[index, 4])
+-            result[index, 1, 2] = cy * (coords_np[index, 3] / coords_np[index, 5])
++            # [FIX] coords = [x1,y1,x2,y2,W,H] in padded-square model space. The old form used x2/W and
++            # y2/H as the scale; for a letterboxed image y2/H != scale, so fy and cy were both wrong
++            # (1920x1080 -> 1024: fy off by ~39%, cy by ~112px). Uniform scale + padding offset:
++            s = (coords_np[index, 2] - coords_np[index, 0]) / coords_np[index, 4]
++            result[index, 0, 0] = fx * s
++            result[index, 1, 1] = fy * s
++            result[index, 0, 2] = cx * s + coords_np[index, 0]
++            result[index, 1, 2] = cy * s + coords_np[index, 1]
+     return result
+ 
+ 
+@@ -746,8 +752,37 @@ def main():
+     if args.sample:
+         image_path_list = image_path_list[::args.sampling_rate]
+ 
+-    if len(image_path_list) > 400:
+-        image_path_list = image_path_list[:400]  # downsample for large sets
++    MAXF = getattr(args, "max_frames", 400) or 400
++    if len(image_path_list) > MAXF:
++        # NAV-PRESERVING CAP: nav frames (the object<->scene bridge) are the highest-numbered,
++        # so a plain image_path_list[:MAXF] head-truncation silently drops every nav frame.
++        # Keep ALL nav frames; uniform-subsample the (redundant, plentiful) manip frames to fill the budget.
++        nav_ranges = []
++        if args.nav_demo and start_end_frames is not None:
++            for d in args.nav_demo:
++                if d in start_end_frames:
++                    se = start_end_frames[d]
++                    nav_ranges.append((int(se[0]), int(se[1])))
++        def _gi(p):
++            try:
++                return int(os.path.splitext(os.path.basename(p))[0])
++            except Exception:
++                return -1
++        nav_set = set(p for p in image_path_list if any(a <= _gi(p) < b for a, b in nav_ranges))
++        nav_paths = [p for p in image_path_list if p in nav_set]
++        man_paths = [p for p in image_path_list if p not in nav_set]
++        keep_man = max(0, MAXF - len(nav_paths))
++        if keep_man and len(man_paths) > keep_man:
++            idx = sorted(set(np.linspace(0, len(man_paths) - 1, keep_man).astype(int).tolist()))
++            man_paths = [man_paths[i] for i in idx]
++        kept = man_paths + nav_paths
++        if ref_frame_path is not None and ref_frame_path not in kept:
++            kept.append(ref_frame_path)
++        image_path_list = natsorted(kept)
++        if ref_frame_path is not None:
++            image_path_list = [ref_frame_path] + [p for p in image_path_list if p != ref_frame_path]
++        print(f"[eval_custom_colmap] nav-preserving cap -> {len(image_path_list)} frames "
++              f"(nav kept={len(nav_paths)}, man kept={len(man_paths)}, budget={MAXF})")
+ 
+     print(f"[eval_custom_colmap] Final frame count passed to VGGT: {len(image_path_list)}")
+     print(f"[eval_custom_colmap] First 5 frames: {[os.path.basename(p) for p in image_path_list[:5]]}")
+diff --git a/vggt/dependency/np_to_pycolmap.py b/vggt/dependency/np_to_pycolmap.py
+index c1dd4d7..c125e2b 100644
+--- a/vggt/dependency/np_to_pycolmap.py
++++ b/vggt/dependency/np_to_pycolmap.py
+@@ -22,7 +22,7 @@ def batch_np_matrix_to_pycolmap(
+     shared_camera=False,
+     camera_type="SIMPLE_PINHOLE",
+     extra_params=None,
+-    min_inlier_per_frame=0,
++    min_inlier_per_frame=32,  # [FIX] was 0 = no gate at all
+     points_rgb=None,
+     intrinsics_to_use=None,
+     num_inliers_for_ba=1,
+@@ -58,8 +58,8 @@ def batch_np_matrix_to_pycolmap(
+ 
+     if max_reproj_error is not None:
+         projected_points_2d, projected_points_cam = project_3D_points_np(points3d, extrinsics, intrinsics)
++        projected_points_2d[projected_points_cam[:, -1] <= 0] = 1e6  # [FIX] must precede the residual
+         projected_diff = np.linalg.norm(projected_points_2d - tracks, axis=-1)
+-        projected_points_2d[projected_points_cam[:, -1] <= 0] = 1e6
+         #reproj_mask = projected_diff < max_reproj_error
+         #import pdb; pdb.set_trace()
+         for reproj_error in range(int(min_reproj_error), int(max_reproj_error) + 1, 2):
+@@ -99,9 +99,16 @@ def batch_np_matrix_to_pycolmap(
+         intrinsics = intrinsics_to_use
+ 
+ 
+-    if masks.sum(1).min() < min_inlier_per_frame:
+-        print(f"Not enough inliers per frame, skip BA.")
++    # [FIX] was `min() < min_inlier_per_frame` with the default 0, so no per-frame gate ever applied and
++    # 1-observation frames entered BA as near-free parameters. Drop their observations instead of aborting.
++    _good_frame = masks.sum(1) >= min_inlier_per_frame
++    if _good_frame.sum() < 4:
++        print(f"Only {int(_good_frame.sum())} frames >= {min_inlier_per_frame} inliers, skip BA.")
+         return None, None
++    if not _good_frame.all():
++        print(f"[FIX] dropping {int((~_good_frame).sum())} frames below {min_inlier_per_frame} inliers")
++        masks = masks.copy()
++        masks[~_good_frame] = False
+ 
+     # Reconstruction object, following the format of PyCOLMAP/COLMAP
+     reconstruction = pycolmap.Reconstruction()
+diff --git a/vggt/dependency/track_predict.py b/vggt/dependency/track_predict.py
+index 0369990..bd922a0 100644
+--- a/vggt/dependency/track_predict.py
++++ b/vggt/dependency/track_predict.py
+@@ -357,6 +357,12 @@ def _forward_on_query(
+     
+ 
+     query_points = extract_keypoints(query_image, keypoint_extractors, round_keypoints=False)
++    # FIXED 2026-09-18: extract_keypoints returns None when EVERY extractor yields nothing for a
++    # frame (e.g. a near-all-white masked frame where the object is tiny or absent). The caller
++    # then dereferenced None. Use the function's existing skip contract instead.
++    if query_points is None or query_points.shape[1] == 0:
++        print("WARNING: no keypoints from any extractor, skipping the query frame.", flush=True)
++        return None, None, None, None, None
+     query_points = query_points[:, torch.randperm(query_points.shape[1], device=device)]
+ 
+     # Extract the color at the keypoint locations
+@@ -366,12 +372,21 @@ def _forward_on_query(
+ 
+     # Query the confidence and points_3d at the keypoint locations
+     if (conf is not None) and (points_3d is not None):
+-        assert height == width
+-        assert conf.shape[-2] == conf.shape[-1]
++        # FIXED 2026-09-18: these asserted SQUARE images and used ONE scale factor for both
++        # axes, which is only valid after a centre crop (Path A). Paper-faithful §6.2 keeps the
++        # native 16:9 aspect, so map x and y with their OWN scales. The surrounding code already
++        # indexes rows ([:,1]) and columns ([:,0]) separately, so this is the correct
++        # generalisation, not a workaround.
+         assert conf.shape[:3] == points_3d.shape[:3]
+-        scale = conf.shape[-1] / width
+-
+-        query_points_scaled = (query_points.squeeze(0) * scale).round().long()
++        scale_x = conf.shape[-1] / float(width)
++        scale_y = conf.shape[-2] / float(height)
++
++        _qp = query_points.squeeze(0)
++        query_points_scaled = torch.stack(
++            [(_qp[:, 0] * scale_x), (_qp[:, 1] * scale_y)], dim=-1
++        ).round().long()
++        query_points_scaled[:, 0] = query_points_scaled[:, 0].clamp(0, conf.shape[-1] - 1)
++        query_points_scaled[:, 1] = query_points_scaled[:, 1].clamp(0, conf.shape[-2] - 1)
+         query_points_scaled = query_points_scaled.cpu().numpy()
+         pred_conf = conf[query_index][query_points_scaled[:, 1], query_points_scaled[:, 0]]
+         pred_point_3d = points_3d[query_index][query_points_scaled[:, 1], query_points_scaled[:, 0]]
+diff --git a/vggt/dependency/tracks_to_pycolmap.py b/vggt/dependency/tracks_to_pycolmap.py
+index ecd21a4..bad35e9 100644
+--- a/vggt/dependency/tracks_to_pycolmap.py
++++ b/vggt/dependency/tracks_to_pycolmap.py
+@@ -307,10 +307,9 @@ def triangulate_tracks_to_pycolmap(
+     write_triangulation_stats(work_stats_path, stats)
+     if len(covered) != num_images:
+         missing = sorted(set(range(num_images)) - covered)
+-        raise RuntimeError(
+-            "Verified track graph does not cover every image; "
+-            f"missing zero-based image indices: {missing}"
+-        )
++        print("[triangulate_tracks] WARNING: verified track graph covers "
++              f"{len(covered)}/{num_images} images; proceeding without "
++              f"{len(missing)} uncovered images (indices: {missing})", flush=True)
+ 
+     init_dir = work_dir / "pose_init"
+     triangulated_dir = work_dir / "triangulated"
+diff --git a/vggt/dependency/vggsfm_utils.py b/vggt/dependency/vggsfm_utils.py
+index d48cd55..da1a982 100644
+--- a/vggt/dependency/vggsfm_utils.py
++++ b/vggt/dependency/vggsfm_utils.py
+@@ -304,15 +304,32 @@ def extract_keypoints(query_image, extractors, round_keypoints=True):
+ 
+             is_white_mask = (query_image[0, :] == 1) & (query_image[1, :] == 1) & (query_image[2, :] == 1)
+             
++            # FIXED 2026-09-18: size was hardcoded (1024, 1024), which only matches the
++            # extractor's tensor when images were CENTRE-CROPPED to a square. With
++            # center_crop: false (paper-faithful §6.2) frames keep 16:9 -> 581x1024, and
++            # aliked.py:149 `nms_scores[invalid_mask[:, None]] = 0` raised
++            #   IndexError: mask [1,1,1024,1024] vs tensor [1,1,581,1024]
++            # The mask is derived FROM query_image, so it must follow query_image's shape.
+             is_white_mask = F.interpolate(
+                     is_white_mask.float().unsqueeze(0).unsqueeze(0),
+-                    size=(1024, 1024),
++                    size=tuple(query_image.shape[-2:]),
+                     mode="nearest",
+                 ).squeeze().bool()
+             is_white_mask = is_white_mask.unsqueeze(0)
+-            query_points_data = extractor.extract(query_image, invalid_mask=is_white_mask)
+-            #query_points_data = extractor.extract(query_image, invalid_mask=None)  
++            # FIXED 2026-09-18: a single extractor failing on a single frame used to kill the
++            # whole run. eval_custom_colmap hardcodes "aliked+sp+sift"; SIFT's filter_dog_point
++            # raises "array is not broadcastable to correct shape" on some frames (it works fine
++            # standalone at 518x518 / 294x518 / 1024x1024, so it is input-specific). Degrade
++            # gracefully: skip that extractor for that frame and keep the others' keypoints.
++            try:
++                query_points_data = extractor.extract(query_image, invalid_mask=is_white_mask)
++            except Exception as _e:
++                print(f"[extract_keypoints] extractor '{extractor_name}' failed on this frame "
++                      f"({type(_e).__name__}: {_e}); skipping it for this frame.", flush=True)
++                continue
+             extractor_points = query_points_data["keypoints"]
++            if extractor_points is None or extractor_points.shape[1] == 0:
++                continue
+             
+             if round_keypoints:
+                 extractor_points = extractor_points.round()
+diff --git a/vggt/utils/eval_utils.py b/vggt/utils/eval_utils.py
+index 7597304..115967a 100644
+--- a/vggt/utils/eval_utils.py
++++ b/vggt/utils/eval_utils.py
+@@ -24,7 +24,13 @@ import torch
+ from scipy.linalg import svd
+ try:
+     import open3d as o3d  # for point cloud processing and Chamfer Distance computation
+-except ImportError:
++except Exception as _o3d_err:   # ★ was `except ImportError` -- fixed 2026-10-19
++    # open3d is GLIBC-broken on this host: its libudev.so.1 wants GLIBC 2.34 and the box has
++    # 2.31, so dlopen raises OSError, NOT ImportError. The old guard did not catch it, and
++    # because eval_custom_colmap.py imports this module that single line took down the entire
++    # object-reconstruction stage. open3d is used by exactly two functions here
++    # (compute_chamfer_distance, load_gt_pointcloud); both score against a ground-truth point
++    # cloud and are no part of reconstruction.
+     o3d = None
+ 
+ from scipy.spatial.transform import Rotation
+@@ -137,6 +143,9 @@ def compute_chamfer_distance(points_pred, points_gt, max_dist=1.0):
+         points_gt = points_gt[indices]
+ 
+     # Convert numpy point clouds to open3d point cloud objects
++    if o3d is None:
++        raise ImportError("open3d is unavailable (%s); Chamfer-distance evaluation needs it, "
++                          "reconstruction does not." % _o3d_err)
+     pcd_pred = o3d.geometry.PointCloud()
+     pcd_gt = o3d.geometry.PointCloud()
+     pcd_pred.points = o3d.utility.Vector3dVector(points_pred)
+@@ -165,6 +174,9 @@ def compute_chamfer_distance(points_pred, points_gt, max_dist=1.0):
+ def load_gt_pointcloud(scene_id, gt_ply_dir):
+     scene_dir = gt_ply_dir / scene_id
+     ply_path = scene_dir / (scene_id + "_vh_clean_2.ply")
++    if o3d is None:
++        raise ImportError("open3d is unavailable (%s); cannot load a ground-truth point cloud."
++                          % _o3d_err)
+     pcd = o3d.io.read_point_cloud(str(ply_path))
+ 
+     # Convert to numpy arrays

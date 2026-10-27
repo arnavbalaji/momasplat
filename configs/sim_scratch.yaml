@@ -1,0 +1,84 @@
+# SIM, against the artefacts a FROM-SCRATCH `reconstruct` run builds -- nothing pre-built.
+#
+#   bin/momasplat reconstruct --domain scratch_sim --step all --assume-verified
+#   bin/momasplat bridge     --domain sim --variant sim_scratch --demo demo_8 --offset 0 --scale 8.1
+#   bin/momasplat object-poses --domain sim --variant sim_scratch --demo demo_8
+#   bin/momasplat generate   --domain sim --variant sim_scratch --demo demo_8 --samples 2
+#
+# ★ WHY THIS FILE EXISTS. `configs/sim.yaml` points at the LIVE sim tree: `nave_scene_splat`,
+#   `v20_processed`, `v15b_processed` and a `scratchpad/` object-pose npz -- months of
+#   accumulated artefacts, several of which no single documented command produces any more
+#   (the original sim reconstruction configs are gone; see CLAUDE.md). This config is the sim
+#   half of the claim that the release runs end to end, and it is the exact counterpart of
+#   configs/real_scratch.yaml.
+#
+# ★ THE SUBSET. runs/scratch_sim/raw stages FOUR demos: demo_200 and demo_201 (navigation, from
+#   nav_e/p1/s11 and s12) and demo_8 and demo_12 (manipulation, from newest_dataset/V20_src).
+#   Sim's navigation is a SEPARATE capture from its manipulation -- v20_processed/metadata.json
+#   labels all 90 manipulation demos with no task_type, so the object step correctly refuses a
+#   manipulation-only tree. Globals are a dense concatenation here (demo_8 0..623, demo_12
+#   624..1247, demo_200 1248..1973, demo_201 1974..2699), so --offset is simply the demo's
+#   start: 0 for demo_8. That is NOT true of the real tree, where the merged frames are padded.
+
+# --- what the data is, which is what the flags follow ------------------------
+# ★ THESE TWO LINES ARE THE WHOLE DIFFERENCE FROM configs/sim.yaml, AND THEY ARE NOT A SIM/REAL
+#   DISTINCTION -- THEY FOLLOW THE SCENE RECONSTRUCTION.
+#   configs/sim.yaml sets metric_cam: false because the LIVE sim scene poses are FK cameras
+#   already expressed in the simulator's own metric, gravity-aligned world frame. A from-scratch
+#   run reconstructs the scene with COLMAP instead, so this scene is in arbitrary units with an
+#   arbitrary up-axis -- exactly like the real one -- and the metric novel-camera rebuild is
+#   required. The same reasoning retires the claim in momasplat/bridge.py that "sim does not
+#   need the bridge": sim needed no odometry->scene Sim(3) only because its scene poses came
+#   from the robot's own frame. Reconstruct the scene and sim needs the bridge too.
+metric_cam: true
+scene_units_per_metre: 8.1
+# Measured from the two nav clips' registered COLMAP camera centres against the robot's own
+# head-camera position (obs/base + head_fk, cross-checked against OmniGibson's recorded
+# obs/cam_pose, which agrees to 3.2 cm). Umeyama 8.08 and 7.78 u/m; path-length ratio 8.34 and
+# 8.63; median pairwise ratio 9.23 and 9.17. The two clips agree to ~4%, where the real
+# capture's two nav demos disagree by 30% -- so the scale drift is a property of that capture,
+# not of the method. 8.1 is the Umeyama figure; see docs/KNOWN_ISSUES.md.
+#
+# The floor plane the base drives on, in scene units. Measured as the smallest right-singular
+# direction of the 250 registered nav camera centres -- the one direction the near-planar
+# camera cloud constrains WELL (out-of-plane rms 0.148 u = 1.8 cm; the two clips' normals agree
+# to 4.75 and 3.95 deg). Sign taken from the cameras' own image-down axis.
+scene_up: [0.202355, -0.467306, 0.860627]
+
+# --- scene -------------------------------------------------------------------
+scene_checkpoint: ${root}/runs/scratch_sim/processed/gsplat_scene/checkpoint-50000
+scene_colmap_dir: ${root}/runs/scratch_sim/processed/scene_colmap/colmap
+scene_images_dir: ${root}/runs/scratch_sim/processed/shared_frames_merged
+# Written by `reconstruct --step scene` (or `--step poses` on its own). demo_8's MANIPULATION
+# window is parked -- base path length 0.0000 m over [170,623], yaw constant at -33.294 deg --
+# so the one registered frame in it (global 623) is the camera for the whole episode. Sim is
+# not different from real here: both capture a driving approach and then stop to manipulate.
+scene_poses: ${root}/runs/scratch_sim/processed/scene_poses_full_demo_8.npz
+
+# --- object ------------------------------------------------------------------
+object_sources:
+  - object_ckpt:     ${root}/runs/scratch_sim/processed/object_gsplat_results_iou_0.5_obj_0_/ckpts/ckpt_59999_rank0_supportscale.pt
+    object_data_dir: ${root}/runs/scratch_sim/processed/filtered_obj_0_all_0.5
+    object_poses:    ${root}/runs/obj_poses_anchorfree_sim_scratch_demo_8.npz
+
+# --- source demos / frame ranges ---------------------------------------------
+h5_demo_dir:       ${root}/runs/scratch_sim/raw
+source_h5_dir:     ${root}/runs/scratch_sim/raw
+start_stop_json:   ${root}/runs/scratch_sim/processed/global_start_end_frames.json
+ik_start_end_json: ${root}/runs/scratch_sim/processed/start_end_frames.json
+intrinsics_json:   ${root}/runs/scratch_sim/processed/intrinsics.json
+il_frames_dir:     ${root}/runs/scratch_sim/processed/il_frames_padded
+# Produced by `bin/momasplat bridge --domain sim --variant sim_scratch --demo demo_8 --offset 0`.
+# NOT v20_processed/sim3.json: that one is the identity, which is right only for FK scene poses.
+sim3_json:         ${root}/runs/sim3_sim_scratch_demo_8.json
+cam_offset_json:   null
+
+# ★ A TIGHTER SAMPLING ENVELOPE THAN base.yaml's, AND IT IS NOT A PREFERENCE -- IT IS WHAT THIS
+#   CAPTURE CAN REACH. base.yaml ships 0.22 / 15 deg, tuned on the real capture. At those values
+#   every accepted pose here came back UNREACH (yaws of -20.6 / -27.8 / -34.0 deg, every probe
+#   frame failing); at the values below, 3 of 3 are REACH with every probe frame OK. That is the
+#   same order as the live sim tree's one good novel pose (5.7 cm, -6 deg).
+uniform_range: 0.08
+yaw_clip_deg: 8
+
+default_demo: demo_8

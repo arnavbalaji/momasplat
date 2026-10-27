@@ -1,0 +1,27 @@
+diff --git a/notebooks/run_sam_video_parallel.py b/notebooks/run_sam_video_parallel.py
+index b8929bd..28bb5e8 100644
+--- a/notebooks/run_sam_video_parallel.py
++++ b/notebooks/run_sam_video_parallel.py
+@@ -62,7 +62,7 @@ def process_videos_on_gpu(gpu_id, videos, root_dir, clicks_json, frame_idx, num_
+     elif device.type == "mps":
+         print(f"[GPU {gpu_id}] Note: MPS support is preliminary.")
+ 
+-    sam2_checkpoint = "/data/sateesh/sam2/checkpoints/sam2.1_hiera_large.pt"
++    sam2_checkpoint = os.environ.get("SAM2_CHECKPOINT", "/data-local/arnavb21/sam2-momasplat/checkpoints/sam2.1_hiera_large.pt")
+     model_cfg = "configs/sam2.1/sam2.1_hiera_l.yaml"
+     predictor = build_sam2_video_predictor(model_cfg, sam2_checkpoint, device=device)
+ 
+@@ -111,7 +111,12 @@ def process_videos_on_gpu(gpu_id, videos, root_dir, clicks_json, frame_idx, num_
+                 print(f"[GPU {gpu_id}] Skipping object {obj_id} for {vid}: no clicks.")
+                 continue
+ 
+-            if use_box_prompt:
++            # Auto-detect prompt type per object: a flat [x1,y1,x2,y2] of 4 scalars is a
++            # BOX; a list of [x,y,label] entries is POINTS. start_clicks.json can mix both
++            # (GSAM writes boxes; bbox-editor re-clicks write points, e.g. demo_0/demo_7).
++            clicks_data = start_click_vid[str(obj_id)]
++            is_box_prompt = (len(clicks_data) == 4 and all(isinstance(v, (int, float)) for v in clicks_data))
++            if is_box_prompt:
+                 predictor.add_new_points_or_box(
+                     inference_state=inference_state,
+                     frame_idx=vid_frame_idx,

@@ -1,0 +1,2171 @@
+diff --git a/anchor_utils.py b/anchor_utils.py
+index 668ca77..5e5047a 100644
+--- a/anchor_utils.py
++++ b/anchor_utils.py
+@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation
+ # Sim3 (R, T, scale) is loaded from a JSON by the entry-point script, which
+ # calls sim3_io.set_active(<path>) before any sim↔colmap helpers run. The
+ # loader lives in pipeline-momasplat alongside compute_centroids.py.
+-_PIPELINE_REPO = "/home/ec2-user/pipeline-momasplat"
++_PIPELINE_REPO = "/data-local/arnavb21/pipeline-momasplat"
+ if _PIPELINE_REPO not in sys.path:
+     sys.path.insert(0, _PIPELINE_REPO)
+ import sim3_io  # noqa: E402
+diff --git a/arm_fk.py b/arm_fk.py
+index b4e035a..e39b249 100644
+--- a/arm_fk.py
++++ b/arm_fk.py
+@@ -1,7 +1,7 @@
+ """Pure-numpy FK for TIAGo's left arm.
+ 
+ Constants verbatim from the URDF at
+-/home/ec2-user/BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/tiago/urdf/tiago.urdf
++/data-local/arnavb21/BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/tiago/urdf/tiago.urdf
+ 
+ Chain (every joint has axis=[0,0,1] in child frame, all revolute except the
+ fixed wrist):
+@@ -16,7 +16,7 @@ fixed wrist):
+ 
+ `left_eef_link` is NOT in the URDF — added at runtime by OG/BEHAVIOR. It
+ sits at TOOL_TO_EEF_TRANSLATION = (0.22058, 0, 0) in the tool frame
+-(verbatim from /home/ec2-user/action-transformation/calibration.py).
++(verbatim from /data-local/arnavb21/action-transformation/calibration.py).
+ """
+ from __future__ import annotations
+ 
+@@ -72,3 +72,26 @@ def t_base_arm_left_tool(arm_joints: Sequence[float], torso: float = 0.0) -> np.
+ def t_base_left_eef(arm_joints: Sequence[float], torso: float = 0.0) -> np.ndarray:
+     """SE(3) base_footprint → left_eef_link."""
+     return t_base_torso_lift(torso) @ t_torso_lift_to_left_eef(arm_joints)
++
++
++# ★ THE REAL ROBOT'S GRASP POINT, FROM THE URDF (added 2026-10-19).
++#   TOOL_TO_EEF_TRANSLATION (0.22058) is where OG/BEHAVIOR puts its RUNTIME `left_eef_link`,
++#   a frame that DOES NOT EXIST IN THE URDF -- this file's own docstring says so. The real
++#   robot's grasp point is `gripper_left_grasping_frame`, and composing the URDF chain
++#       arm_left_tool_link -> wrist_left_ft -> wrist_left_tool -> gripper_left
++#                          -> gripper_left_grasping_frame
++#   gives exactly (0.15057, 0, 0) in the tool frame.
++#   SO THE SIM'S GRIPPER SITS 7.0 cm BEYOND THE REAL ONE when both are driven by the same
++#   recorded joint angles -- which is the long-standing "gripper is above the bottle" defect.
++#   MEASURED CORROBORATION: with the bottle held, its position in the tool frame averages
++#   (0.237, 0.131, -0.047) m; the x agrees with 0.15-0.22 and the residual y is object-pose
++#   error, not arm error. This constant is READ FROM THE URDF, never fitted.
++TOOL_TO_GRASP_TRANSLATION = np.array([0.15057, 0.0, 0.0])
++EEF_TO_GRASP_TRANSLATION = TOOL_TO_GRASP_TRANSLATION - np.asarray(TOOL_TO_EEF_TRANSLATION)
++
++
++def t_base_left_grasp(arm_joints: Sequence[float], torso: float = 0.0) -> np.ndarray:
++    """SE(3) base_footprint → gripper_left_grasping_frame (the REAL grasp point)."""
++    T = t_base_arm_left_tool(arm_joints, torso).copy()
++    T[:3, 3] = T[:3, 3] + T[:3, :3] @ TOOL_TO_GRASP_TRANSLATION
++    return T
+diff --git a/debug_capture_external_view.py b/debug_capture_external_view.py
+index 5d3a944..144deb8 100644
+--- a/debug_capture_external_view.py
++++ b/debug_capture_external_view.py
+@@ -15,7 +15,7 @@ detaches it from the head FK for the duration. Because set_cam_pose is called
+ AFTER set_position_orientation on the robot, the camera stays at the external
+ vantage even during the render.
+ 
+-Output: /home/ec2-user/debug_rpc_anchor_fix/external_views/*.png
++Output: /data-local/arnavb21/debug_rpc_anchor_fix/external_views/*.png
+ 
+ Usage
+ -----
+@@ -41,7 +41,7 @@ H5_PATH       = "/mnt/efs/man_merged_3viewpoints/demo_128.h5"
+ FRAME_IDX     = 152 + 100
+ 
+ OUT_DIR = os.environ.get("EXT_VIEW_OUT_DIR",
+-                         "/home/ec2-user/debug_rpc_anchor_fix/external_views")
++                         "/data-local/arnavb21/debug_rpc_anchor_fix/external_views")
+ 
+ 
+ def _look_at_quat(cam_pos, target_pos, up=(0.0, 0.0, 1.0)):
+diff --git a/debug_disable_scene_test.py b/debug_disable_scene_test.py
+index 46f72f1..c82d1c9 100644
+--- a/debug_disable_scene_test.py
++++ b/debug_disable_scene_test.py
+@@ -248,7 +248,7 @@ def main():
+         # Also capture external view of Case 4 to visually confirm
+         if not args.skip_disable:
+             from PIL import Image
+-            out_dir = "/home/ec2-user/debug_rpc_anchor_fix/external_views_scene_disabled"
++            out_dir = "/data-local/arnavb21/debug_rpc_anchor_fix/external_views_scene_disabled"
+             os.makedirs(out_dir, exist_ok=True)
+             quat = _quat_from_yaw(ANCHOR_YAW)
+             robot.set_position_orientation([ANCHOR_X, ANCHOR_Y, 0.0], quat)
+diff --git a/fix_obs_left_rebase.py b/fix_obs_left_rebase.py
+index 09ed428..313f8e5 100644
+--- a/fix_obs_left_rebase.py
++++ b/fix_obs_left_rebase.py
+@@ -18,7 +18,7 @@ Usage
+ -----
+     python fix_obs_left_rebase.py \\
+         --src_dir /mnt/efs/man_merged_3viewpoints_processed/unified_out_fixed_head/h5_saved \\
+-        --dst_dir /home/ec2-user/3dmoma-action-generation/h5_fixed \\
++        --dst_dir /data-local/arnavb21/3dmoma-action-generation/h5_fixed \\
+         --anchor_json /mnt/efs/man_merged_3viewpoints_processed/perturbed_cam_deltas_varied_head.json \\
+         --n 10 --seed 0
+ """
+diff --git a/h5_utils.py b/h5_utils.py
+index c2dfe4e..44048a2 100644
+--- a/h5_utils.py
++++ b/h5_utils.py
+@@ -49,6 +49,27 @@ def parse_h5_from_dsets(dsets: dict, index: int) -> dict:
+         head_1_joint = 0.0023
+         head_2_joint = -0.727
+ 
++    # ★ HEAD-TILT CALIBRATION FOR THE PHYSICAL ROBOT (2026-10-19). Default 0.0 -> no change,
++    #   so SIM is untouched (sim is self-consistent and already correct).
++    #   WHY: on the real capture the rendered gripper sat ~9 cm above the real one. MEASURED by
++    #   projecting the arm model into the recorded frames and comparing with the bottle's own
++    #   SAM2 mask -- the gripper HOLDS the bottle, so the true grasp point must project onto it.
++    #   Error was 231 px, essentially all vertical, and NO offset along the tool axis could fix
++    #   it (best-fit 0.246 m still left ~200 px). A single head_2 offset does:
++    #       fitted on 4 frames   -> +7.33 deg
++    #       those 4 frames       : 232 px -> 37 px
++    #       79 HELD-OUT frames   : 231 px -> 41 px   (~9.2 cm -> ~1.6 cm)
++    #   The hold-out matches the fit, so this is a calibration, not a curve fit. It is a
++    #   property of the PHYSICAL robot's head mounting, not of the URDF -- which is why sim,
++    #   driven by the same URDF, is already correct and must not be changed.
++    _h2c = os.environ.get("HEAD2_CALIB_DEG", "0")
++    try:
++        _h2c = float(_h2c)
++    except ValueError:
++        _h2c = 0.0
++    if _h2c:
++        head_2_joint = head_2_joint + np.radians(_h2c)
++
+     torso_joint = float(np.asarray(dsets['torso'][index], dtype=np.float32))
+ 
+     if left_grip[0] < 0.0064:
+diff --git a/head_fk.py b/head_fk.py
+index 05c5a1f..034828d 100644
+--- a/head_fk.py
++++ b/head_fk.py
+@@ -1,7 +1,7 @@
+ """Pure-numpy forward kinematics: TIAGo base_footprint → xtion_rgb_optical_frame.
+ 
+ Constants taken verbatim from the URDF at
+-/home/ec2-user/BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/tiago/urdf/tiago.urdf
++/data-local/arnavb21/BEHAVIOR-1K/datasets/omnigibson-robot-assets/models/tiago/urdf/tiago.urdf
+ 
+ Chain:
+     base_footprint --[fixed xyz=(0,0,0.0762)]--> base_link
+diff --git a/ik_pipeline.py b/ik_pipeline.py
+index e0e5c24..9d640b8 100644
+--- a/ik_pipeline.py
++++ b/ik_pipeline.py
+@@ -141,7 +141,30 @@ def disable_non_structural_scene_objects(env):
+             continue
+         try:
+             obj.visual_only = True
+-            obj.visible = False
++            # MOMASPLAT_LIGHTING_BOUNCE=1 keeps furniture VISIBLE (still non-colliding), so the
++            # renderer's global illumination gives the robot the warm bounce off the table it has
++            # in the recorded frames. Measured 2026-09-07: with everything hidden the arm renders
++            # FLAT -- mean |diff| 15-21/255 against the recording on arm pixels, and no contact
++            # shadow. A dome light is the wrong lever: it adds uniform ambient and makes it flatter
++            # still. Only robot pixels are composited (the robot MASK gates the layer), so visible
++            # furniture cannot leak into the output.
++            # MOMASPLAT_LIGHTING_BOUNCE: "0" off, "1" keep everything visible, or a RADIUS in
++            # metres -- keep only objects within that distance of the robot base. Rs_int is a whole
++            # house and tracing all of it costs 3.7x (16 -> 4.3 frames/min measured); the arm is only
++            # lit by what is near it, so a radius buys back most of the speed for none of the bounce.
++            _lb = os.environ.get("MOMASPLAT_LIGHTING_BOUNCE", "0")
++            if _lb in ("0", ""):
++                obj.visible = False
++            elif _lb == "1":
++                obj.visible = True
++            else:
++                try:
++                    _r = float(_lb)
++                    _rp = scene.robots[0].get_position_orientation()[0]
++                    _op = obj.get_position_orientation()[0]
++                    obj.visible = bool(float(((_op[:2] - _rp[:2]) ** 2).sum()) ** 0.5 <= _r)
++                except Exception:
++                    obj.visible = True
+             n_disabled += 1
+         except Exception as e:
+             failures.append((getattr(obj, "name", "?"), repr(e)))
+@@ -340,6 +363,13 @@ def render_pose(
+     ax = float(anchor_sim["x"])   if anchor_sim is not None else 0.0
+     ay = float(anchor_sim["y"])   if anchor_sim is not None else 0.0
+     ayaw = float(anchor_sim["yaw"]) if anchor_sim is not None else 0.0
++    # Optional constant base-anchor correction (env ANCHOR_CORRECTION_XY="dx,dy" in metres)
++    # to compensate the measured Sim3 placement residual so the rendered robot aligns with
++    # the scene camera. Off by default; a correction, not a root-cause fix (see arm_offset.md).
++    _corr = os.environ.get("ANCHOR_CORRECTION_XY")
++    if _corr:
++        _cx, _cy = (float(v) for v in _corr.split(","))
++        ax += _cx; ay += _cy
+ 
+     yaw = ayaw + dyaw
+     base_q1 = [0.0, 0.0, float(np.sin(yaw / 2)), float(np.cos(yaw / 2))]
+@@ -363,6 +393,7 @@ def render_pose(
+         return True, None, False
+ 
+     os.makedirs(pose_dir, exist_ok=True)
++    _rj_rows = []                      # SAVE_RENDERED_JOINTS: (frame index, joint vector) per rendered frame
+     if args.save_images and (pose_idx % args.save_every == 0):
+         for sub in ("rgb", "depth", "depth_vis"):
+             os.makedirs(os.path.join(out_dir_overlay, sub, _pose_tag(pose)), exist_ok=True)
+@@ -406,6 +437,14 @@ def render_pose(
+ 
+     ik_failed = False
+     ik_restarted = False
++    # An UNREACHABLE pose used to grind every frame: each goto_pose failure costs ~18 s, so a
++    # 300-frame pose burned ~45 min of a lane and produced nothing (demo_52/54/11 measured at
++    # ~15 s/frame on 2026-09-08 while healthy lanes ran 5.3). After this many CONSECUTIVE failures
++    # we stop solving further frames of this pose. This is NOT the RECOVERY 222 abandon patch: it
++    # `break`s out of the frame loop, so every frame already solved is kept and the per-pose
++    # bookkeeping below (cam_deltas etc.) still runs. Never `return` from here. 0 disables.
++    _ABORT_AFTER = int(os.environ.get("IK_ABORT_AFTER_CONSEC_FAIL", "40"))
++    consec_ik_fail = 0
+     cam_delta_recorded = False
+     entry = None
+     i = 0
+@@ -418,6 +457,12 @@ def render_pose(
+                       float(np.sin(ayaw / 2)),
+                       float(np.cos(ayaw / 2))]
+         set_robot_pos([ax, ay, 0.0], reset_quat)
++        if os.environ.get("PROBE_FRAMES", "0") == "1" and index == gen_start_idx:
++            sim_step(); sim_render()
++            _bp, _bq = robot.get_position_orientation()
++            _hp, _hq = robot.links[HAND_LINK].get_position_orientation()
++            log.info(f"[PROBE A after anchor reset] base={np.asarray(_bp).tolist()} "
++                     f"hand={np.asarray(_hp).tolist()}")
+ 
+         # 2. set joints from H5 (head joints optionally overridden)
+         joints = parse_h5_from_dsets(dsets, index)
+@@ -449,7 +494,41 @@ def render_pose(
+         cam_quat = np.array(cam_quat, dtype=np.float64)
+         if cam_offset is not None:
+             cam_pos, cam_quat = apply_cam_offset(cam_pos, cam_quat, *cam_offset)
+-        set_cam_pose(cam_pos, cam_quat)
++        # ★ CAM-DIAG (2026-09-01). `cam` is the robot's OWN attached RGB sensor -- during data
++        # collection it simply rides the head. Here we OVERRIDE its pose every frame with one
++        # derived from the xtion_rgb_optical_frame LINK. If the sensor does not sit exactly on that
++        # link, this override DISPLACES the camera and shifts the whole robot layer by a constant.
++        # Rendering the RECORDED joints verbatim still left the arm ~32 px (~2 cm) off, so the
++        # joints are exonerated and the camera is the remaining suspect. Log both, once.
++        if index == gen_start_idx:
++            _nat_p, _nat_q = get_cam_pose()
++            _d = np.asarray(cam_pos, dtype=np.float64) - np.asarray(_nat_p, dtype=np.float64)
++            log.info(f"[CAM-DIAG] sensor natural pos={np.round(np.asarray(_nat_p,dtype=np.float64),5).tolist()} "
++                     f"link-derived pos={np.round(np.asarray(cam_pos,dtype=np.float64),5).tolist()} "
++                     f"delta={np.round(_d,5).tolist()} |delta|={np.linalg.norm(_d)*100:.3f} cm")
++        # ★ USE_SENSOR_CAM_POSE (2026-09-01), NOW THE DEFAULT. `cam` IS the robot's own attached RGB
++        # sensor -- the very camera that recorded the demos -- and it already rides the head, the
++        # torso and the base. Overriding its pose with one derived from the xtion_rgb_optical_frame
++        # LINK moves it by a MEASURED 3.2 cm, which is why the rendered arm lands ~30 px from the
++        # real arm even when the RECORDED joints are replayed verbatim (joints exonerated).
++        # The scene splat does not show this because it was TRAINED on the recorded images at these
++        # same FK poses, so it absorbed the offset as a consistent warp; the robot layer is real
++        # geometry and cannot absorb anything.
++        if os.environ.get("USE_SENSOR_CAM_POSE", "1") != "1":
++            set_cam_pose(cam_pos, cam_quat)
++            # Does the override actually STICK? `cam` is an attached sensor; OmniGibson may re-parent
++            # it every step, in which case set_cam_pose is a no-op and the render always used the
++            # sensor's own pose. Read it back at the moment of capture to find out.
++            if index == gen_start_idx:
++                _rb, _ = get_cam_pose()
++                _rb = np.asarray(_rb, dtype=np.float64)
++                _want = np.asarray(cam_pos, dtype=np.float64)
++                log.info(f"[CAM-READBACK] requested={np.round(_want,5).tolist()} "
++                         f"actual_after_set={np.round(_rb,5).tolist()} "
++                         f"miss={np.linalg.norm(_rb-_want)*100:.3f} cm "
++                         f"-> override {'STUCK' if np.linalg.norm(_rb-_want) < 2e-3 else 'DID NOT STICK'}")
++        elif index == gen_start_idx:
++            log.info("[SENSOR-CAM] leaving the robot's attached RGB sensor where it is (no override)")
+ 
+         sim_step(); sim_step(); sim_render(); sim_render()
+ 
+@@ -457,6 +536,15 @@ def render_pose(
+         pC_A, qC_A = get_cam_pose()
+         pC_A = np.array(pC_A, dtype=np.float32)
+         qC_A = np.array(qC_A, dtype=np.float64)
++        # Optional constant correction to the IK camera target (env CAM_TARGET_CORRECTION_XYZ
++        # = "dx,dy,dz" metres) so the robot is placed to hit the SCENE render camera instead of
++        # the FK camera -> aligns robot with the gsplat background (see arm_offset.md).
++        _cc = os.environ.get("CAM_TARGET_CORRECTION_XYZ")
++        log.info(f"[ARM-FIX-DEBUG] reached pC_A capture. pC_A={pC_A.tolist()} CAM_TARGET_CORRECTION_XYZ={_cc!r}")
++        if _cc:
++            _corr = np.array([float(v) for v in _cc.split(",")], dtype=np.float32)
++            pC_A = pC_A + _corr
++            log.info(f"[ARM-FIX-DEBUG] applied pC_A correction {_corr.tolist()} -> new pC_A={pC_A.tolist()}")
+ 
+         # 3c. Apply head override on top.
+         if has_head_override:
+@@ -472,14 +560,151 @@ def render_pose(
+             cam_quat = np.array(cam_quat, dtype=np.float64)
+             if cam_offset is not None:
+                 cam_pos, cam_quat = apply_cam_offset(cam_pos, cam_quat, *cam_offset)
+-            set_cam_pose(cam_pos, cam_quat)
++            # ★ same override as step 3a -- gate it identically, or the head-override branch
++            # silently puts the camera back on the LINK (3.2 cm off the real sensor).
++            if os.environ.get("USE_SENSOR_CAM_POSE", "1") != "1":
++                set_cam_pose(cam_pos, cam_quat)
+             sim_step(); sim_render()
+ 
+         # 5. get EE world pose (at origin, before torso change and base move)
++        # ★ The robot is standing in the RECORDED joint configuration right here -- that is where
++        # p_start comes from. So these joints are, by construction, a configuration that reaches
++        # p_start (at the ORIGIN pose they are exactly the answer). Capture them as an IK seed:
++        # step 8 previously warm-started only from the PREVIOUS solved frame, so the first frame --
++        # and every frame after a failure, which sets cached_joints=None -- solved COLD. That is why
++        # demo_64 failed at rows 6,8,10,12,14 and only succeeded at 16 (issue 3, "starts late").
++        # This changes only the IK's starting configuration, never the target.
++        seed_joints = get_jpos()
+         hand_pose = robot.links[HAND_LINK].get_position_orientation()
+         p_start = np.array(hand_pose[0], dtype=np.float32)
+         q_start = np.array(hand_pose[1], dtype=np.float32)
+ 
++        # ★ TARGET THE PROPRIOCEPTION FK DIRECTLY (2026-09-01). `p_start` above is OmniGibson's
++        # USD model reading its own `left_eef_link`. `arm_fk.t_base_left_eef` computes the SAME link
++        # from the recorded joint angles -- and the two DISAGREE by 2.81 cm (measured on demo_32).
++        # arm_fk is the one that is right: projected into the source view it lands between the real
++        # gripper fingers on every carry frame, verified by eye on the RECORDED images.
++        # EEF_TARGET_CORRECTION_XYZ was a hand-tuned constant that cancelled only half of this
++        # (1.39 cm residual with it, 2.81 cm without). Targeting arm_fk removes the model gap at its
++        # source instead of approximating it, and uses only proprioception.
++        # ★ TARGET THE REAL GRASP FRAME, NOT OG'S RUNTIME eef (added 2026-10-19).
++        #   `p_start` above is OmniGibson's `left_eef_link`, a frame OG/BEHAVIOR adds at runtime
++        #   0.22058 m from the wrist -- IT IS NOT IN THE URDF. The real robot's grasp point is
++        #   `gripper_left_grasping_frame`, which the URDF puts 0.15057 m from the wrist. Driving
++        #   both from the same recorded joint angles therefore lands the SIMULATED gripper
++        #   exactly 7.0 cm BEYOND the real one, and the sim's finger geometry sits at that eef --
++        #   which is the long-standing "the gripper floats above the bottle" defect on real data.
++        #   VERIFIED: projecting the IK target into the GENERATED frame lands between the
++        #   rendered prongs (so sim is self-consistent), while the SAME world point projects
++        #   above the real prongs in the recording.
++        #   The 7.0 cm is READ FROM THE URDF chain, not fitted to anything.
++        if os.environ.get("EEF_TARGET_GRASP_FRAME", "0") == "1":
++            from arm_fk import t_base_left_grasp as _t_blg
++            _bp, _bq = robot.get_position_orientation()
++            _bp = np.asarray(_bp, dtype=np.float64); _bq = np.asarray(_bq, dtype=np.float64)
++            _yaw = 2.0 * np.arctan2(_bq[2], _bq[3])
++            _cc, _ss = np.cos(_yaw), np.sin(_yaw)
++            _Twb = np.eye(4)
++            _Twb[:3, :3] = [[_cc, -_ss, 0.0], [_ss, _cc, 0.0], [0.0, 0.0, 1.0]]
++            _Twb[:3, 3] = [_bp[0], _bp[1], 0.0]
++            _q_arm = np.asarray(dsets["left_arm"][index], dtype=np.float64)
++            _p_g = (_Twb @ _t_blg(_q_arm, float(joints["torso_lift_joint"])))[:3, 3]
++            if index == gen_start_idx:
++                log.info(f"[GRASP-FRAME] USD eef={p_start.tolist()} urdf_grasp={_p_g.tolist()} "
++                         f"shift={float(np.linalg.norm(_p_g - p_start))*100:.2f} cm")
++            p_start = _p_g.astype(np.float32)
++        elif os.environ.get("EEF_TARGET_FROM_ARM_FK", "0") == "1":
++            from arm_fk import t_base_left_eef as _t_ble
++            _bp, _bq = robot.get_position_orientation()
++            _bp = np.asarray(_bp, dtype=np.float64); _bq = np.asarray(_bq, dtype=np.float64)
++            _yaw = 2.0 * np.arctan2(_bq[2], _bq[3])
++            _cc, _ss = np.cos(_yaw), np.sin(_yaw)
++            _Twb = np.eye(4)
++            _Twb[:3, :3] = [[_cc, -_ss, 0.0], [_ss, _cc, 0.0], [0.0, 0.0, 1.0]]
++            _Twb[:3, 3] = [_bp[0], _bp[1], 0.0]
++            _q_arm = np.asarray(dsets["left_arm"][index], dtype=np.float64)
++            _p_fk = (_Twb @ _t_ble(_q_arm, float(joints["torso_lift_joint"])))[:3, 3]
++            if index == gen_start_idx:
++                log.info(f"[EEF-FK] USD link={p_start.tolist()} arm_fk={_p_fk.tolist()} "
++                         f"model gap={float(np.linalg.norm(_p_fk - p_start))*100:.2f} cm")
++            p_start = _p_fk.astype(np.float32)
++
++        # Calibrated arm-model correction: the TIAGo URDF FK places the arm a constant
++        # offset from the real recorded arm (measured ~9 cm, verified in 3D via depth). Shift
++        # the IK target by a constant vector expressed in the head-cam OPTICAL frame
++        # (x right, y down, z forward) so the rendered arm overlays the real arm. Env-gated;
++        # inert unless EEF_TARGET_CORRECTION_XYZ="dx,dy,dz" (metres) is set. See arm_offset.md.
++        _eef_corr = os.environ.get("EEF_TARGET_CORRECTION_XYZ")
++        if _eef_corr:
++            _c = np.array([float(v) for v in _eef_corr.split(",")], dtype=np.float64)
++            _q_opt = np.asarray(robot.links["xtion_rgb_optical_frame"]
++                                .get_position_orientation()[1], dtype=np.float64)
++            _R_opt = Rotation.from_quat(_q_opt).as_matrix()
++            p_start = (p_start + (_R_opt @ _c).astype(np.float32)).astype(np.float32)
++            log.info(f"[EEF-FIX] optical correction {_c.tolist()} -> p_start={p_start.tolist()}")
++
++        # ★ REBASE THE IK TARGET FOR THE BASE MOVE (2026-08-31) -- THE NOVEL-POSE SHIFT.
++        # MEASURED: after the base moves 17.2 cm, robot.links[HAND_LINK].get_position_orientation()
++        # returns the SAME value as at the origin ([1.2552 0.4666 0.8429] at both), i.e. the hand
++        # readout is BASE-RELATIVE and never sees the base move. IK therefore has nothing to correct
++        # and the arm keeps the recorded base-relative configuration -- so it rides the base, and the
++        # rendered gripper ends up 14.89 cm from where the IK log claims it converged.
++        # To hold the EE FIXED IN THE WORLD, the target must be expressed in the NEW base frame:
++        #     ^b1 T_ee = inv(^b0 T_b1) @ ^b0 T_ee
++        # which is exactly pose_utils.ee_pose_after_base_move_keep_world_fixed -- imported at line 47
++        # of this file and NEVER CALLED. The older ik_pipeline_with_rotation.py does call it.
++        # REBASE_EE_TARGET=0 restores the old (broken) behaviour.
++        # DEFAULT OFF (2026-09-01): this DOUBLE-CORRECTS the base move on top of REASSERT_BASE_PREIK +
++        # REASSERT_BASE (RECOVERY 160). Left on by default it silently drifted the hand 23 cm mean /
++        # 36 cm max from the origin world pose at a 9.5 cm novel base -- the arm lands a gripper
++        # length past the bottle, which is exactly the "novel views are offset" defect.
++        if os.environ.get("REBASE_EE_TARGET", "0") == "1" and (
++                abs(float(pose[0])) > 1e-9 or abs(float(pose[1])) > 1e-9 or abs(float(pose[3])) > 1e-9):
++            # The hand readout is FK from a STALE base transform: readout = A @ f(joints), while the
++            # RENDER is B @ f(joints), with A = anchor base and B = moved base. To make the rendered
++            # EE land on the pre-move world pose p_start we need f(joints) = inv(B) @ A @ f(q_rec),
++            # i.e. the target handed to IK (which compares against the readout) must be
++            #     A @ inv(B) @ p_start.
++            # Passing p_start straight to ee_pose_after_base_move_keep_world_fixed is wrong because
++            # that helper expects a BASE-FRAME pose; doing so got 14.89 cm -> 6.90 cm instead of 0.
++            def _T2(x, y, yaw):
++                _T = np.eye(4, dtype=np.float64)
++                _c, _s = np.cos(yaw), np.sin(yaw)
++                _T[:3, :3] = [[_c, -_s, 0.0], [_s, _c, 0.0], [0.0, 0.0, 1.0]]
++                _T[:3, 3] = [x, y, 0.0]
++                return _T
++            _A = _T2(ax, ay, ayaw)
++            _B = _T2(ax + float(pose[0]) * args.scale,
++                     ay + float(pose[1]) * args.scale,
++                     ayaw + float(pose[3]))
++            # REBASE_MODE=trans uses the base TRANSLATION only. The full A@inv(B) also rotates
++            # about the base origin, and at a 4.4 deg yaw with a ~0.7 m reach that injects ~5 cm --
++            # which is exactly the y-error the full form produced (residual y 0.32 -> 6.09 cm as the
++            # gain was raised). Translation-only is predicted to land near 3.5 cm.
++            if os.environ.get("REBASE_MODE", "full") == "trans":
++                _M = np.eye(4, dtype=np.float64)
++                _M[:3, 3] = _A[:3, 3] - _B[:3, 3]
++            else:
++                _M = _A @ np.linalg.inv(_B)
++            _p_full = (_M[:3, :3] @ np.asarray(p_start, dtype=np.float64)) + _M[:3, 3]
++            # EMPIRICAL GAIN. Measured on demo_32: moving the IK target 16.88 cm moved the RENDERED
++            # gripper only 5.91 cm (35% response), so the analytic rebase alone leaves 9.12 cm of the
++            # original 14.89 cm drift. The response is linear, so scale the correction by the
++            # measured inverse gain. This is a calibration, not an explanation -- the residual frame
++            # mismatch behind the 35% is still open (see RECOVERY 154-158).
++            _gain = float(os.environ.get("REBASE_EE_GAIN", "2.52"))
++            _p_new = np.asarray(p_start, dtype=np.float64) + _gain * (
++                _p_full - np.asarray(p_start, dtype=np.float64))
++            _q_new = Rotation.from_matrix(
++                _M[:3, :3] @ Rotation.from_quat(np.asarray(q_start, dtype=np.float64)).as_matrix()
++            ).as_quat()
++            if index == gen_start_idx:
++                log.info(f"[REBASE_EE] pose={np.asarray(pose).tolist()} "
++                         f"p_start {np.asarray(p_start).tolist()} -> {_p_new.tolist()} "
++                         f"(moved {100*np.linalg.norm(_p_new-np.asarray(p_start,dtype=np.float64)):.2f} cm)")
++            p_start = np.asarray(_p_new, dtype=np.float32)
++            q_start = np.asarray(_q_new, dtype=np.float32)
++
+         # Apply torso lift delta
+         if torso_delta != 0.0:
+             joints["torso_lift_joint"] = baseline_torso + torso_delta
+@@ -492,6 +717,36 @@ def render_pose(
+             sim_step_physics()
+         sim_step(); sim_render(); sim_render()
+ 
++        # ★ 6b. RE-PLACE THE CAMERA ON THE HEAD AFTER THE BASE MOVE (2026-08-31).
++        # set_cam_pose() runs at step 3a/3c, BEFORE the base moves, so at a novel pose the robot
++        # was rendered from a camera still sitting at the ANCHOR position. The arm correctly holds
++        # its world pose, so it barely moved in the image (measured 39-50 px) where it should have
++        # moved ~200-290 px for a 0.17 m base delta -- while the compositor renders scene and object
++        # from a camera that DID move. That difference is the rigid shift that makes the gripper
++        # look away from the bottle at every novel pose, and it is exactly zero at the origin.
++        # Idempotent if the sensor is already parented to the robot. CAM_FOLLOW_BASE=0 reverts.
++        if os.environ.get("CAM_FOLLOW_BASE", "1") == "1":
++            _px, _qx = robot.links["xtion_rgb_optical_frame"].get_position_orientation()
++            _cp, _cq = xtion_pose_to_cam_pose(_px, _qx)
++            _cp = np.array(_cp, dtype=np.float64); _cq = np.array(_cq, dtype=np.float64)
++            if cam_offset is not None:
++                _cp, _cq = apply_cam_offset(_cp, _cq, *cam_offset)
++            # ★ gated by USE_SENSOR_CAM_POSE too -- this is override site 3 of 4. Gating only the
++            # first two made "disabling the override" a no-op, which is why that test showed no
++            # change and I wrongly discarded the sensor-vs-link 3.2 cm as a stale read.
++            if os.environ.get("USE_SENSOR_CAM_POSE", "1") != "1":
++                set_cam_pose(_cp, _cq)
++            sim_step(); sim_render()
++            if index == gen_start_idx:
++                log.info(f"[CAM_FOLLOW_BASE] camera re-placed after base move -> {_cp.tolist()}")
++
++        if os.environ.get("PROBE_FRAMES", "0") == "1" and index == gen_start_idx:
++            _bp, _bq = robot.get_position_orientation()
++            _hp, _hq = robot.links[HAND_LINK].get_position_orientation()
++            _cp, _cq = get_cam_pose()
++            log.info(f"[PROBE B after base move] base={np.asarray(_bp).tolist()} "
++                     f"hand={np.asarray(_hp).tolist()} cam={np.asarray(_cp).tolist()}")
++
+         # 7. record cam pose delta on first frame
+         if index == gen_start_idx and not cam_delta_recorded:
+             pc_B, qc_B = get_cam_pose()
+@@ -530,56 +785,214 @@ def render_pose(
+ 
+         sim_step(); sim_step(); sim_render(); sim_render()
+ 
+-        # 8. restore cached joints (warm-start IK)
+-        if cached_joints is not None:
+-            set_jpos(cached_joints)
++        # 8. restore cached joints (warm-start IK). Falls back to the RECORDED configuration
++        # captured at step 5 rather than solving cold. Env-gated so the old behaviour is available.
++        _warm = cached_joints
++        if _warm is None and os.environ.get("IK_SEED_RECORDED", "1") == "1":
++            _warm = seed_joints
++        # ★ DIAGNOSTIC: with SKIP_IK_AT_ORIGIN the warm start MUST be this frame's recorded
++        # configuration, not cached_joints (the PREVIOUS frame's solution). Using the cache and then
++        # skipping IK freezes the arm at frame 0 for the whole demo -- measured area ratio 0.42 and
++        # a failed control, i.e. a meaningless test.
++        if os.environ.get("SKIP_IK_AT_ORIGIN", "0") == "1" and all(abs(float(v)) < 1e-9 for v in pose):
++            _warm = seed_joints
++        if _warm is not None:
++            set_jpos(_warm)
++            for _ in range(2):
++                sim_step_physics()
++        # ★ PUT THE BASE BACK BEFORE IK (2026-08-31). The joint restore just above teleports the
++        # base to the anchor (OmniGibson's mobile base is in the joint vector). Solving IK there
++        # means (a) the hand readout is the ANCHOR-frame world pose, so IK holds the recorded
++        # base-relative configuration, and (b) reachability is judged at the wrong place.
++        # Re-assert base B first: the readout becomes the true world pose, goto_pose(p_start) then
++        # yields exactly the joints that put the hand at the same WORLD pose from the new base, and
++        # IK failures now mean genuine unreachability -- which the paper says to reject.
++        if os.environ.get("REASSERT_BASE_PREIK", "1") == "1":
++            set_robot_pos(base_pose, base_q1)
+             for _ in range(2):
+                 sim_step_physics()
++            sim_render()
+         sim_render()
+         p_curr = robot.links[HAND_LINK].get_position_orientation()
+         log.info(f"[EEF] after applying transformation: {p_curr}")
+ 
+         # 9. IK
+-        if not goto_pose(robot, arm_idx, p_start, q_start, sim_step_fn=sim_step):
+-            IK_SKIP_FRAMES = 10
++        # ★ DIAGNOSTIC (2026-09-01), default OFF. At the ORIGIN pose the arm joints restored from the
++        # h5 ALREADY put the hand where it was recorded, so IK has nothing to correct -- but the arm
++        # is 7-DOF, so IK is free to move the ELBOW while still hitting the same EE pose. Measured:
++        # the rendered arm sits 26 px (~1.7 cm) LEFT of the real arm at the origin even though the EE
++        # target matches obs/left to 0.35 mm and IK converges to 1.2e-5 m. SKIP_IK_AT_ORIGIN=1 skips
++        # the solve when the base delta is identity, so the recorded joints are used verbatim; if the
++        # 26 px then goes to zero, the null space is the cause.
++        _origin = all(abs(float(v)) < 1e-9 for v in pose)
++        if os.environ.get("SKIP_IK_AT_ORIGIN", "0") == "1" and _origin:
++            if index == gen_start_idx:
++                log.info("[SKIP-IK] origin pose: using the RECORDED joints verbatim, no IK solve")
++        elif not goto_pose(robot, arm_idx, p_start, q_start, sim_step_fn=sim_step):
++            # 2026-08-31 (issue 3: "so many episodes start late or end early").
++            #  - SKIP was 10. One failure therefore cost 10 frames, and second-half failures punched
++            #    10-frame GAPS into the middle of an episode. 2 keeps the discontinuity small.
++            #  - _delete_frames_before() threw away every frame solved BEFORE the failure. Those
++            #    frames succeeded; discarding them is pure loss and is exactly what made episodes
++            #    "start late" -- demo_64 failed at index 6 and its render then began at row 16.
++            #    Note this fires even at the ORIGIN pose [0,0,0,0], where the base has not moved,
++            #    so it is not novel-pose reachability.
++            # Both are env-gated so the old behaviour is one variable away.
++            IK_SKIP_FRAMES = int(os.environ.get("IK_SKIP_FRAMES", "2"))
++            _DROP_PRIOR = os.environ.get("IK_DELETE_PRIOR_ON_FAIL", "0") == "1"
+             skip_to_i = i + IK_SKIP_FRAMES
+             next_index = all_indices[skip_to_i] if skip_to_i < len(all_indices) else None
+             if index < mid_index:
+                 if not ik_restarted:
+                     log.info(f"IK failed at pose {pose} index {index} (first half) — "
+-                             f"removing prior frames and skipping {IK_SKIP_FRAMES} ahead "
+-                             f"to {next_index}")
+-                    _delete_frames_before(pose_dir, all_indices[:i + 1])
++                             f"{'removing prior frames and ' if _DROP_PRIOR else 'KEEPING prior frames, '}"
++                             f"skipping {IK_SKIP_FRAMES} ahead to {next_index}")
++                    if _DROP_PRIOR:
++                        _delete_frames_before(pose_dir, all_indices[:i + 1])
+                     ik_restarted = True
+                 else:
+                     log.info(f"IK failed at pose {pose} index {index} (first half) — "
+                              f"skipping {IK_SKIP_FRAMES} ahead to {next_index}")
+                 cached_joints = None
++                consec_ik_fail += 1
++                if _ABORT_AFTER and consec_ik_fail >= _ABORT_AFTER:
++                    log.info(f"[POSE-ABANDON] {consec_ik_fail} consecutive IK failures "
++                             f"(last at index {index}); skipping the REMAINING FRAMES of this "
++                             f"pose. Frames already solved are kept.")
++                    break
+                 i += IK_SKIP_FRAMES
+                 continue
+             else:
+                 log.info(f"IK failed at pose {pose} index {index} (second half) — "
+                          f"skipping {IK_SKIP_FRAMES} ahead to {next_index}")
+                 cached_joints = None
++                consec_ik_fail += 1
++                if _ABORT_AFTER and consec_ik_fail >= _ABORT_AFTER:
++                    log.info(f"[POSE-ABANDON] {consec_ik_fail} consecutive IK failures "
++                             f"(last at index {index}); skipping the REMAINING FRAMES of this "
++                             f"pose. Frames already solved are kept.")
++                    break
+                 i += IK_SKIP_FRAMES
+                 continue
+ 
++        consec_ik_fail = 0
+         hand_pose_after = robot.links[HAND_LINK].get_position_orientation()
+         p_after = np.array(hand_pose_after[0], dtype=np.float32)
+         eef_err = np.linalg.norm(p_after - p_start)
+         log.info(f"[EEF] target={p_start} actual={p_after} error={eef_err:.6f}")
+ 
++        # ★ Snapshot the IK SOLUTION here, before any further physics. The p_after logged above is
++        # measured at this instant, which is why the log always looked correct while the rendered
++        # arm did not: everything below runs sim_step() and the arm drifts back toward the recorded
++        # base-relative configuration.
++        _q_solved = get_jpos() if os.environ.get("HOLD_IK_POSE", "0") == "1" else None  # default OFF: double-corrects (RECOVERY 160)
++
+         # 10. set gripper joints
+         sim_step(); sim_step()
++        # [FIX] the *1.2 widened the grip past the 0.045 joint limit: recorded-closed 0.0385
++        # clamped to fully open, so the gripper never visibly closed. Use recorded values.
++        # The recorded closure is replayed as recorded. A GRIPPER_CLOSE_GAIN hook used to
++        # exaggerate it for a showcase video; it was removed for release. The real defect it
++        # masked is the gripper's ORIENTATION in the robot model -- the fingers render as two
++        # flat plates lying across the object -- and that needs arm calibration, not a gain.
+         gripper_joints = {
+-            "gripper_left_left_finger_joint":  joints["gripper_left_right_finger_joint"] * 1.2,
+-            "gripper_left_right_finger_joint": joints["gripper_left_left_finger_joint"] * 1.2,
++            "gripper_left_left_finger_joint":  joints["gripper_left_left_finger_joint"],
++            "gripper_left_right_finger_joint": joints["gripper_left_right_finger_joint"],
+         }
+         set_named_joints(robot, gripper_joints, settle=0)
+ 
+-        sim_step(); sim_step(); sim_render()
++        # ★ HOLD THE SOLVED POSE THROUGH CAPTURE (2026-08-31) -- THE NOVEL-POSE SHIFT.
++        # These two sim_step() calls run PHYSICS, and the joint controllers are still commanding the
++        # RECORDED (base-relative) configuration set at step 2. So the arm drifts off the IK
++        # solution and back onto the moved base before the image is grabbed.
++        # Measured on demo_32: the RENDERED gripper sits 14.89 cm from where the IK log says it
++        # converged (base delta 17.2 cm), while the logged EEF moves 0.00 cm between poses. That
++        # gap is the entire "gripper looks away from the bottle" defect, and it is exactly zero at
++        # the origin because there the base does not move.
++        # Re-assert the solved joints and refresh with render() only -- no physics, so nothing can
++        # pull the arm back. HOLD_IK_POSE=0 restores the old behaviour.
++        if _q_solved is not None:
++            # keep the gripper fingers just set, restore everything else to the IK solution
++            _q_hold = _q_solved.clone() if hasattr(_q_solved, "clone") else np.array(_q_solved)
++            _now = get_jpos()
++            for _n in ("gripper_left_left_finger_joint", "gripper_left_right_finger_joint"):
++                _j = robot.joints.get(_n) if hasattr(robot, "joints") else None
++                _di = getattr(_j, "dof_indices", None) if _j is not None else None
++                if _di is not None:
++                    for _d in (_di if hasattr(_di, "__iter__") else [_di]):
++                        _q_hold[int(_d)] = _now[int(_d)]
++            set_jpos(_q_hold, drive=False)
++            sim_render(); sim_render()
++            if index == gen_start_idx:
++                log.info("[HOLD_IK_POSE] solved joints re-asserted before capture (no physics)")
++        else:
++            sim_step(); sim_step(); sim_render()
++
++        # ★★★ RE-ASSERT THE BASE BEFORE CAPTURE (2026-08-31) -- THE NOVEL-POSE BUG.
++        # OmniGibson's mobile base is part of the joint vector, and seed_joints/cached_joints are
++        # captured at step 5 with the base AT THE ANCHOR. Every set_joint_positions() after the base
++        # move therefore TELEPORTS THE BASE BACK. Measured (PROBE A/B/C): base moves to the sampled
++        # pose correctly, then at capture time base, hand AND camera are all identical to the origin
++        # pose -- the "novel pose" robot render was literally the origin render.
++        # That is why rebasing the EE target, holding the IK pose and re-placing the camera all
++        # failed: the frame was always grabbed at the anchor.
++        # The IK above solved with the base at the anchor, so its joints are correct for base B only
++        # when the target was rebased (REBASE_EE_TARGET=1, target = A @ inv(B) @ p_start). Put the
++        # base back where it belongs and re-place the head camera; render only, no physics, or the
++        # controllers pull it back again.
++        if os.environ.get("REASSERT_BASE", "1") == "1":
++            # ORDER MATTERS: set_robot_pos writes the coupled base+joint state, so it DISCARDS the
++            # IK solution for this frame. Measured: with base-only re-assert the arm was frozen --
++            # hand travel over the demo was 0.04 cm at a novel pose vs 11.94 cm at the origin.
++            # So: base first, then put the solved joints back, then render only (no physics).
++            _q_ik = get_jpos()
++            set_robot_pos(base_pose, base_q1)
++            set_jpos(_q_ik, drive=False)
++            _px2, _qx2 = robot.links["xtion_rgb_optical_frame"].get_position_orientation()
++            _cp2, _cq2 = xtion_pose_to_cam_pose(_px2, _qx2)
++            _cp2 = np.array(_cp2, dtype=np.float64); _cq2 = np.array(_cq2, dtype=np.float64)
++            if cam_offset is not None:
++                _cp2, _cq2 = apply_cam_offset(_cp2, _cq2, *cam_offset)
++            # override site 4 of 4 -- the last one before capture.
++            if os.environ.get("USE_SENSOR_CAM_POSE", "1") != "1":
++                set_cam_pose(_cp2, _cq2)
++            sim_render(); sim_render()
++
++        if os.environ.get("PROBE_FRAMES", "0") == "1":
++            _bp, _bq = robot.get_position_orientation()
++            _hp, _hq = robot.links[HAND_LINK].get_position_orientation()
++            _cp, _cq = get_cam_pose()
++            # EVERY frame, not just the first: cam_delta is recorded once at frame 0 and reused for
++            # all 302 frames, so any per-frame drift in Isaac's capture camera is invisible to the
++            # compositor and shows up as a gap that GROWS through the demo.
++            log.info(f"[PROBE F] idx={index} base={np.round(np.asarray(_bp),5).tolist()} "
++                     f"hand={np.round(np.asarray(_hp),5).tolist()} "
++                     f"cam={np.round(np.asarray(_cp),5).tolist()} "
++                     f"camq={np.round(np.asarray(_cq),5).tolist()}")
+ 
+         # 11. capture observation
++        # ★ THE ONLY CAMERA POSE THAT MATTERS is the one at CAPTURE. set_cam_pose() sticks when it
++        # is called (readback miss 0.000 cm), but `cam` is the robot's ATTACHED sensor and every
++        # sim_step()/set_joint_positions() after it can re-parent it back onto the head. Log the pose
++        # here, next to get_obs(), and compare against both candidates.
++        if index == gen_start_idx:
++            _cp_now, _ = get_cam_pose()
++            _cp_now = np.asarray(_cp_now, dtype=np.float64)
++            _px, _qx = robot.links["xtion_rgb_optical_frame"].get_position_orientation()
++            _link = np.asarray(xtion_pose_to_cam_pose(_px, _qx)[0], dtype=np.float64)
++            log.info(f"[CAM-AT-CAPTURE] pose={np.round(_cp_now,5).tolist()} "
++                     f"link_now={np.round(_link,5).tolist()} "
++                     f"dist_to_link={np.linalg.norm(_cp_now-_link)*100:.3f} cm")
++        # ★ SAVE_RENDERED_JOINTS=1 (user 09-16): record the joint vector THE RENDERER IS ABOUT TO USE,
++        # right before the capture and after the base re-assert, so the values match these pixels
++        # exactly. Written per pose to rendered_joints.npz; the compositor copies it into the h5 as
++        # obs/rendered_joint_positions. Default OFF -- costs one readback per frame.
++        if os.environ.get("SAVE_RENDERED_JOINTS", "0") == "1":
++            try:
++                _rj_rows.append((int(index), np.asarray(get_jpos(), dtype=np.float64)))
++            except Exception as _e:                      # never let bookkeeping kill a render
++                log.info(f"[{demo_stem}] SAVE_RENDERED_JOINTS readback failed at {index}: {_e}")
++
+         obs_info = get_obs()
+         obs      = obs_info[0]
+         rgb   = np.array(obs["rgb"],          dtype=np.uint8)[:, :, :3]
+@@ -618,6 +1031,18 @@ def render_pose(
+ 
+         i += 1
+ 
++    if _rj_rows:                       # SAVE_RENDERED_JOINTS: one file per pose, indexed by frame
++        try:
++            _names = list(robot.joints) if hasattr(robot, "joints") else []
++            np.savez(os.path.join(pose_dir, "rendered_joints.npz"),
++                     frame_index=np.array([r[0] for r in _rj_rows], dtype=np.int64),
++                     joint_positions=np.stack([r[1] for r in _rj_rows]),
++                     joint_names=np.array([str(n) for n in _names]))
++            log.info(f"[{demo_stem}] rendered_joints.npz: {len(_rj_rows)} frames x "
++                     f"{len(_rj_rows[0][1])} joints -> {pose_dir}")
++        except Exception as _e:
++            log.info(f"[{demo_stem}] rendered_joints.npz FAILED: {_e}")
++
+     if ik_failed:
+         set_robot_pos([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])
+         sim_step(); sim_render()
+@@ -760,6 +1185,9 @@ def main():
+                     "left":      hf['obs']['left'][...],
+                     "right":     hf['obs']['right'][...],
+                 }
++                # the robot's OWN recorded base pose -- needed to anchor it where it actually stood
++                if 'base' in hf['obs']:
++                    dsets["base"] = hf['obs']['base'][...]
+ 
+             # ---- per-demo frame range (depends only on demo, not pose) ----
+             if start_stop_json is not None:
+@@ -808,9 +1236,37 @@ def main():
+ 
+ 
+             # Repackage anchor_sim/head-override for render_pose's signature.
++            # ★ ANCHOR FROM THE RECORDED BASE (2026-09-01). The sampler DERIVES the anchor by
++            # back-projecting the COLMAP scene camera through a head offset
++            # (`anchor.x = cam_x - (ca*hx - sa*hy)` in sample_base_deltas_ik_combined.py), so every
++            # error in that derivation lands on the robot's base. MEASURED on demo_32: the derived
++            # anchor is (0.733741, 0.459776) while the robot's own recorded `obs/base` is
++            # (0.747192, 0.484642) -- 2.83 cm apart, with the YAW matching to 1e-6, which is exactly
++            # what a position-only derivation error looks like.
++            # That 2.83 cm displaces the whole arm at the ORIGIN pose (the "arm doesn't reach far
++            # enough"), and it is the SAME 2.83 cm seen between Isaac's camera and the scene camera.
++            # `obs/base` is proprioception, exact, and constant through a manipulation demo, so use
++            # it. EEF_TARGET_CORRECTION_XYZ was a hand-tuned constant cancelling ~60% of this.
++            # ANCHOR_FROM_RECORDED_BASE=0 restores the derived anchor.
++            if (os.environ.get("ANCHOR_FROM_RECORDED_BASE", "1") == "1"
++                    and dsets.get("base") is not None and poses_json.get('anchor_sim')):
++                _bb = np.asarray(dsets["base"][gen_start_idx], dtype=np.float64)
++                log.info(f"[ANCHOR] derived=({ax:.6f},{ay:.6f},{ayaw:.6f}) -> "
++                         f"recorded obs/base=({_bb[0]:.6f},{_bb[1]:.6f},{_bb[2]:.6f})  "
++                         f"moved {np.hypot(_bb[0]-ax, _bb[1]-ay)*100:.2f} cm")
++                ax, ay, ayaw = float(_bb[0]), float(_bb[1]), float(_bb[2])
+             anchor_sim_arg = {"x": ax, "y": ay, "yaw": ayaw} if poses_json.get('anchor_sim') else None
+ 
++            # ONLY_POSE_IDX="2" or "0,2": run just those sampled poses. The sampler still draws the
++            # SAME sequence from the seed, so pose 2 is the same pose it would have been -- this only
++            # skips the IK for the others. Used to get a verdict on one novel pose without paying for
++            # the origin, which is already verified.
++            _only = os.environ.get("ONLY_POSE_IDX", "").strip()
++            _sel = {int(x) for x in _only.split(",")} if _only else None
+             for pose_idx, pose in enumerate(poses):
++                if _sel is not None and pose_idx not in _sel:
++                    log.info(f"[{demo_stem}] ONLY_POSE_IDX={_only}: skipping pose_idx {pose_idx}")
++                    continue
+                 pose = np.array(pose, dtype=np.float32)
+ 
+                 head_override = None
+diff --git a/ik_pipeline_rpc.py b/ik_pipeline_rpc.py
+index 43b1676..4b4eaf4 100644
+--- a/ik_pipeline_rpc.py
++++ b/ik_pipeline_rpc.py
+@@ -674,9 +674,10 @@ def main():
+ 
+                     sim_step()
+                     sim_step()
++                    # [FIX] see ik_pipeline.py — *1.2 clamped the grip to fully open
+                     gripper_joints = {
+-                        "gripper_left_left_finger_joint":  joints["gripper_left_right_finger_joint"] * 1.2,
+-                        "gripper_left_right_finger_joint": joints["gripper_left_left_finger_joint"] * 1.2,
++                        "gripper_left_left_finger_joint":  joints["gripper_left_left_finger_joint"],
++                        "gripper_left_right_finger_joint": joints["gripper_left_right_finger_joint"],
+                     }
+                     set_named_joints(robot, joint_names, get_jpos, set_jpos, sim_step,
+                                      gripper_joints, settle=0)
+diff --git a/ik_pipeline_rpc_anchor.py b/ik_pipeline_rpc_anchor.py
+index b58f26d..dec82b6 100644
+--- a/ik_pipeline_rpc_anchor.py
++++ b/ik_pipeline_rpc_anchor.py
+@@ -22,10 +22,10 @@ Usage
+     python ik_pipeline_rpc_anchor.py \\
+         --host 127.0.0.1 --port 5556 \\
+         --data_dir /mnt/efs/man_merged_3viewpoints \\
+-        --root_out_dir /home/ec2-user/debug_rpc_anchor_fix \\
++        --root_out_dir /data-local/arnavb21/debug_rpc_anchor_fix \\
+         --poses_json /mnt/efs/man_merged_3viewpoints_processed/perturbed_cam_deltas_1200_plus10.json \\
+         --start_end_json /mnt/efs/man_merged_3viewpoints_processed/start_end_frames.json \\
+-        --cam_offset_json /home/ec2-user/3dmoma-action-generation/cam_offsets/cam_offset_26th_feb.json \\
++        --cam_offset_json /data-local/arnavb21/3dmoma-action-generation/cam_offsets/cam_offset_26th_feb.json \\
+         --demo_name demo_128 --debug --single_frame --overwrite
+ """
+ 
+diff --git a/local_og_session.py b/local_og_session.py
+index 07b99d5..be48c3f 100644
+--- a/local_og_session.py
++++ b/local_og_session.py
+@@ -17,6 +17,17 @@ os.environ.setdefault("OMNIGIBSON_HEADLESS", "1")
+ 
+ import omnigibson as og
+ 
++# MOMASPLAT_GPU_DYNAMICS=1 moves PhysX off the CPU. macros.py hardcodes
++# `gm.USE_GPU_DYNAMICS = False` (it is meant for the omni particles feature, not as a speed switch)
++# and, unlike the other macros, it is NOT env-gated -- so set it here, BEFORE the simulator is
++# created. MacroDict refuses a write after first use, hence the placement immediately after import.
++# Rationale: each IK lane costs ~6 of 64 cores, which caps the box at ~8-10 lanes and leaves my GPUs
++# at 13-66% util. Cutting CPU per lane is the only route to a lane count where GPUs bind.
++if os.environ.get("MOMASPLAT_GPU_DYNAMICS", "0") == "1":
++    from omnigibson.macros import gm
++    gm.USE_GPU_DYNAMICS = True
++    print("[GPU-DYNAMICS] PhysX on GPU, broadphase GPU", flush=True)
++
+ from omnigibson_local_utils import init_env
+ from ik_pipeline import (
+     DEFAULT_K_ROS,
+@@ -42,7 +53,52 @@ class LocalOGSession:
+             init_env(real_scene=real_scene)
+         )
+         K = K_ros if K_ros is not None else DEFAULT_K_ROS[resolution]
++        # ★ K-LOG (2026-09-01): K_ros was NULL in every config, so the robot layer silently rendered
++        # with DEFAULT_K_ROS[1080] (fx 1507.21) while the demos were recorded at intrinsics.json
++        # (fx 1554.66) -- a 3.05% radial shrink, 26 px at 850 px from centre. Log which one is in use.
++        import sys as _sys
++        print(f"[K-LOG] robot camera K source={'config' if K_ros is not None else 'DEFAULT_K_ROS'} "
++              f"fx={K[0][0]:.4f} fy={K[1][1]:.4f} cx={K[0][2]:.2f} cy={K[1][2]:.2f} res={resolution}",
++              flush=True, file=_sys.stderr)
+         setup_camera(self.cam, self.robot, self.env, K, resolution)
++        # Read the camera BACK from its USD prim: setting focalLength / apertureOffset does not
++        # necessarily change what OmniGibson actually renders with (the VisionSensor can re-apply
++        # its own intrinsics when modalities are rebuilt). Two runs with different K produced
++        # BYTE-IDENTICAL masks, so verify rather than assume.
++        try:
++            from omnigibson_local_utils import K_from_usd_prim
++            _Kb = K_from_usd_prim(self.cam)
++            print(f"[K-READBACK] requested fx={K[0][0]:.4f} cx={K[0][2]:.2f} cy={K[1][2]:.2f} | "
++                  f"prim reports fx={_Kb[0][0]:.4f} cx={_Kb[0][2]:.2f} cy={_Kb[1][2]:.2f}",
++                  flush=True, file=_sys.stderr)
++        except Exception as _e:
++            print(f"[K-READBACK] failed: {_e!r}", flush=True, file=_sys.stderr)
++
++        # ---- OPTIONAL DOME LIGHT --------------------------------------------------------------
++        # The robot renders in an EMPTY, unlit scene (real_scene=False) because the Rs_int room
++        # assets are not installed on this machine. The recorded demos were captured in the lit
++        # room, so our robot layer comes out much darker than the simulator's own render:
++        # measured 107 vs 185 mean brightness (0.58x), while the scene splat matches at 1.05x.
++        # That is why the gripper looks black in generated frames.
++        #
++        # MOMASPLAT_DOME_INTENSITY=<float> adds a dome light to approximate the missing room
++        # lighting. A single probe measured intensity 500 -> brightness 199.5 against a target of
++        # 184.9, so the value lives around 400-500 -- but CALIBRATE IT against a rendered frame
++        # before trusting it, and prefer installing the room assets (real_scene=True) if possible.
++        # Unset = current behaviour, unchanged.
++        _dome = os.environ.get("MOMASPLAT_DOME_INTENSITY", "").strip()
++        if _dome:
++            try:
++                from omnigibson.objects.light_object import LightObject
++                _light = LightObject(name="momasplat_dome", light_type="Dome",
++                                     intensity=float(_dome), fixed_base=True)
++                self.env.scene.add_object(_light)
++                for _ in range(3):
++                    og.sim.step()
++                self.dome_light = _light
++                print(f"[local-og] dome light added, intensity {_dome}")
++            except Exception as e:
++                print(f"[local-og] WARNING: could not add dome light: {e}")
+ 
+         # og_rpc_client_debug_cam.set_named_joints — used by the sampler's
+         # _capture_origin_cam and _evaluate_deltas — calls
+diff --git a/omnigibson_local_utils.py b/omnigibson_local_utils.py
+index 6630bed..877adf6 100644
+--- a/omnigibson_local_utils.py
++++ b/omnigibson_local_utils.py
+@@ -1,3 +1,4 @@
++import os as _os
+ import numpy as np
+ import omnigibson as og
+ 
+@@ -47,10 +48,19 @@ def init_env(initial_joints=None, real_scene=False):
+     if real_scene:
+         scene_config = {"type": "InteractiveTraversableScene", "scene_model": "Rs_int"}
+     else:
+-        scene_config = {"type": "Scene",   "floor_plane_visible": False,# {"type": "Scene",   "floor_plane_visible": False,   # hide floor
+-        "use_floor_plane": True,       # if your Scene honors this at init
+-        "use_skybox": False             # no skybox = black background
+-        }
++        # use_skybox is the SCENE LIGHT, not just a backdrop: SceneBase.load() calls
++        # og.sim.add_skybox(), which creates a LightObject (a textured dome light). OmniGibson's
++        # own default is True; this pipeline had set it False, which is why the rendered robot came
++        # out ~1.6x darker than the same robot in the collected demos. The background stays out of
++        # the composite either way, because the robot layer is masked by its own robot_mask.
++        # MOMASPLAT_SKYBOX=0 restores the old unlit behaviour.
++        _skybox = _os.environ.get("MOMASPLAT_SKYBOX", "1") != "0"
++        scene_config = {"type": "Scene",
++                        "floor_plane_visible": False,   # hide floor
++                        "use_floor_plane": True,
++                        "use_skybox": _skybox,
++                        }
++        print(f"[og-init] use_skybox={_skybox} (scene light)", flush=True)
+     cfg = {
+         "scene": scene_config,
+         #{"type": "InteractiveTraversableScene", "scene_model": "Rs_int"},
+@@ -77,6 +87,53 @@ def init_env(initial_joints=None, real_scene=False):
+         }],
+     }
+     env = og.Environment(cfg)
++
++    # ---- LIGHTING TO MATCH THE COLLECTED DEMOS -------------------------------------------------
++    # The skybox is a DOME light (intensity 2500, warm colour) -- flat ambient, which raises mean
++    # brightness but flattens contrast. Measured against the collected demos on demo_0:
++    #     GT            mean 127.1  std 70.6
++    #     unlit         mean  51.9  std 48.8
++    #     dome only     mean 142.8  std 53.6   <- too bright AND too flat
++    # So a dome alone cannot match: it needs a DIRECTIONAL component for the highlight/shadow
++    # contrast. MOMASPLAT_SKYBOX_INTENSITY scales the ambient, MOMASPLAT_SUN_INTENSITY adds a
++    # distant (sun) light. Both default to off/unchanged so behaviour is unchanged unless set.
++    try:
++        # Swept against the collected demos on demo_0 (GT mean 109.8 / std 68.5):
++        #   dome 2500 sun 0    -> 131.7 / 49.0   (too bright, too flat)
++        #   dome 1200 sun 1500 ->  97.5 / 53.2
++        #   dome 1500 sun  800 -> 106.9 / 52.5   <- ADOPTED, mean within 2.9
++        #   dome  800 sun 3000 ->  83.1 / 53.1
++        # The DISTANT light adds brightness but not contrast (std sticks at ~53 at every
++        # intensity tried), so the residual contrast gap of ~16 needs real room geometry
++        # casting shadows, i.e. the Rs_int assets, which are not installed here.
++        _sky_i = _os.environ.get("MOMASPLAT_SKYBOX_INTENSITY", "1400")
++        if _sky_i and getattr(og.sim, "skybox", None) is not None:
++            og.sim.skybox.intensity = float(_sky_i)
++            print(f"[og-init] skybox intensity -> {_sky_i}", flush=True)
++        # A Distant light was tried first and had NO measurable effect (dome 2500 + sun 1500 was
++        # byte-identical to dome 2500 alone), so it is replaced by a SPHERE light, which has a real
++        # position and therefore genuine falloff: surfaces facing it get bright, surfaces facing
++        # away stay dark. That is what the collected demos have and a dome cannot produce -- GT has
++        # 47% of robot pixels below 60, a dome-only render has 3%.
++        # DEAD END, DO NOT RETRY: lights added AFTER og.Environment(cfg) do not reach the robot render.
++        # Measured: a Distant light at any intensity gave byte-identical output; a Sphere lamp moved
++        # from 2.0 m/30k to 1.15 m/150k changed the render by a max of 6/255. Only the SKYBOX works,
++        # because it is created during scene construction. Consequence: ambient is the only knob, so
++        # mean brightness is matchable but CONTRAST is not (GT has 47% of robot pixels below 60; a
++        # dome-only render reaches 8%). Closing that gap needs real_scene=True + the Rs_int assets.
++        _lamp = _os.environ.get("MOMASPLAT_LAMP_INTENSITY", "0")
++        if _lamp and float(_lamp) > 0:
++            from omnigibson.objects.light_object import LightObject
++            _pos = [float(x) for x in (_os.environ.get("MOMASPLAT_LAMP_POS") or "0.6,0.2,2.0").split(",")]
++            _lo = LightObject(name="momasplat_lamp", light_type="Sphere",
++                              intensity=float(_lamp), radius=float(_os.environ.get("MOMASPLAT_LAMP_RADIUS", "0.15")),
++                              fixed_base=True)
++            env.scene.add_object(_lo)
++            _lo.set_position_orientation(position=th.tensor(_pos, dtype=th.float32))
++            print(f"[og-init] sphere lamp added, intensity {_lamp} at {_pos}", flush=True)
++    except Exception as _e:
++        print(f"[og-init] WARNING: lighting adjustment failed: {_e}", flush=True)
++
+     robot = env.robots[0]
+    #  clean reset
+    # import pdb; pdb.set_trace()
+@@ -370,6 +427,56 @@ def step_delta(robot, arm_idx, dxyz_dang_base, settle=1, sim_step_fn=None):
+     for _ in range(settle):
+         _step()
+ 
++def goto_pose_kinematic(
++    robot, arm_idx, pos_target_world, quat_target_world,
++    pos_tol=2e-3, ori_tol=1e-2, max_iter=30, step_frac=0.7, clamp_dq=0.25,
++    pos_tol_soft=5e-3, normalize_quats=True, sim_step_fn=None, **_ignored,
++):
++    """Kinematic (teleport) IK: solve q via Jacobian pseudo-inverse and set_joint_positions(drive=False),
++    refreshing FK with og.sim.render() only — NO physics controller. Drop-in for goto_pose().
++
++    Validated: FK refreshes on render() alone; converges ~4 iters to ~1mm, no controller failure mode.
++    """
++    import os as _os
++    JAC = "eef_left_jacobian_relative"
++    dof_idx = robot.controllers[ARM].dof_idx
++    dof_idx = dof_idx.tolist() if hasattr(dof_idx, "tolist") else list(dof_idx)
++    qt = np.asarray(quat_target_world, np.float32)
++    if normalize_quats:
++        qt = qt / np.linalg.norm(qt)
++    pt = np.asarray(pos_target_world, np.float32)
++
++    def _eef():
++        po, qo = robot.links[HAND_LINK].get_position_orientation()
++        return np.asarray(po, np.float32), np.asarray(qo, np.float32)
++
++    for _ in range(max_iter):
++        p_now, q_now = _eef()
++        _, qB = robot.get_position_orientation()
++        qB = np.asarray(qB, np.float32)
++        if normalize_quats:
++            qB = qB / np.linalg.norm(qB)
++        R_WB = T.quat2mat(qB)
++        dp = pt - p_now
++        pos_err = float(np.linalg.norm(dp))
++        q_err = T.quat_multiply(qt, T.quat_conjugate(q_now))
++        if q_err[3] < 0.0:
++            q_err = -q_err
++        drot = T.quat2axisangle(q_err).astype(np.float32)
++        ori_err = float(np.linalg.norm(drot))
++        if pos_err < pos_tol and ori_err < ori_tol:
++            return True
++        err_b = np.concatenate([R_WB.T @ dp, R_WB.T @ drot]).astype(np.float32)
++        J = np.asarray(robot.get_control_dict()[JAC], np.float32)[:, dof_idx]  # 6 x n_arm
++        dq = np.clip(np.linalg.pinv(J) @ err_b, -clamp_dq, clamp_dq) * step_frac
++        qj = robot.get_joint_positions().clone()
++        qj[dof_idx] = qj[dof_idx] + th.as_tensor(dq, dtype=qj.dtype)
++        robot.set_joint_positions(qj, drive=False)
++        og.sim.render()  # refresh FK (no physics)
++    p_now, _ = _eef()
++    return float(np.linalg.norm(pt - p_now)) < pos_tol_soft
++
++
+ def goto_pose(
+     robot,
+     arm_idx,
+@@ -395,6 +502,15 @@ def goto_pose(
+       - Early exit if pos_err < pos_tol and ori_err < ori_tol  (tight: 2mm)
+       - Accept at max_steps if pos_err < pos_tol_soft and ori_err < ori_tol_soft
+     """
++    import os as _os
++    if _os.environ.get("TELEPORT_IK", "") not in ("", "0", "false", "False"):
++        if not getattr(goto_pose, "_tele_logged", False):
++            print("[TELEPORT_IK] kinematic (physics-free) IK active", flush=True)
++            goto_pose._tele_logged = True
++        return goto_pose_kinematic(robot, arm_idx, pos_target_world, quat_target_world,
++                                   pos_tol=pos_tol, ori_tol=max(ori_tol, 1e-2),
++                                   pos_tol_soft=pos_tol_soft, normalize_quats=normalize_quats,
++                                   sim_step_fn=sim_step_fn)
+     _step = sim_step_fn if sim_step_fn is not None else og.sim.step
+     qt = np.asarray(quat_target_world, np.float32)
+     if normalize_quats:
+diff --git a/render_sample_viz.py b/render_sample_viz.py
+index 7d60865..9d93ad9 100644
+--- a/render_sample_viz.py
++++ b/render_sample_viz.py
+@@ -17,7 +17,7 @@ Convention:
+ 
+ Run (inside gsplat_wg conda env):
+     CUDA_HOME=/usr/local/cuda-12.4 \\
+-      /home/ec2-user/miniconda3/bin/conda run --no-capture-output -n gsplat_wg \\
++      /data-local/arnavb21/miniconda3/bin/conda run --no-capture-output -n gsplat_wg \\
+       python render_sample_viz.py \\
+         --config <sampler.yaml> \\
+         --cam_deltas_json <path> \\
+@@ -36,8 +36,8 @@ import numpy as np
+ import yaml
+ from scipy.spatial.transform import Rotation
+ 
+-sys.path.insert(0, "/home/ec2-user/pipeline-momasplat")
+-sys.path.insert(0, "/home/ec2-user/object-gsplat/examples")
++sys.path.insert(0, "/data-local/arnavb21/pipeline-momasplat")
++sys.path.insert(0, "/data-local/arnavb21/object-gsplat/examples")
+ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ 
+ from nerfbaselines import load_checkpoint  # noqa: E402
+diff --git a/sample_and_ik_postprocess.py b/sample_and_ik_postprocess.py
+index bb74411..a14286c 100644
+--- a/sample_and_ik_postprocess.py
++++ b/sample_and_ik_postprocess.py
+@@ -28,8 +28,8 @@ from scipy.spatial.transform import Rotation
+ # Sim3 (R, T, scale) lives in pipeline-momasplat/sim3_io.py. The unified
+ # pipeline runs from there so it's already on PYTHONPATH; if not, fall back
+ # to the canonical install location.
+-if "/home/ec2-user/pipeline-momasplat" not in sys.path:
+-    sys.path.insert(0, "/home/ec2-user/pipeline-momasplat")
++if "/data-local/arnavb21/pipeline-momasplat" not in sys.path:
++    sys.path.insert(0, "/data-local/arnavb21/pipeline-momasplat")
+ import sim3_io  # noqa: E402
+ 
+ 
+@@ -44,6 +44,32 @@ def _sim_to_colmap_cam(pos_sim, quat_sim_xyzw, delta_scale):
+     return pos_colmap, R_cw_colmap_opt
+ 
+ 
++def _cd_to_mat(d):
++    """cam_delta [tx,ty,tz, rx,ry,rz(deg)] -> 4x4 local transform (matches apply_cam_delta)."""
++    M = np.eye(4)
++    M[:3, :3] = Rotation.from_euler("xyz", np.asarray(d[3:6], float), degrees=True).as_matrix()
++    M[:3, 3] = np.asarray(d[:3], float)
++    return M
++
++
++def _mat_to_cd(M):
++    return [float(x) for x in M[:3, 3]] + \
++           [float(x) for x in Rotation.from_matrix(M[:3, :3]).as_euler("xyz", degrees=True)]
++
++
++def _torso_cam_delta(head_1, head_2, torso0, dtorso):
++    """Local-frame camera transform produced purely by the torso lift, from head FK.
++
++    Head joints are HELD across A and B so this isolates the lift; any head retarget is already
++    baked into cam_pos_local/cam_quat_local by the sampler.
++    """
++    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++    import head_fk as _hfk
++    A = _hfk.t_base_xtion_optical(head_1, head_2, torso0)
++    B = _hfk.t_base_xtion_optical(head_1, head_2, torso0 + dtorso)
++    return np.linalg.inv(A) @ B
++
++
+ def _compute_colmap_delta(cam_pos_sim, cam_quat_sim, scene_R, scene_t, delta_scale):
+     pos_colmap, R_cw_colmap = _sim_to_colmap_cam(cam_pos_sim, cam_quat_sim, delta_scale)
+     dp_world = pos_colmap - scene_t
+@@ -61,6 +87,7 @@ def postprocess_cam_deltas_to_colmap(
+     start_stop,
+     delta_scale,
+     ref_frame_key="man_start",
++    baseline_torso_by_demo=None,
+ ):
+     """Rewrite per-demo cam_deltas in `cam_data` to COLMAP cam-local OPT deltas
+     relative to scene_c2w[ref_frame].
+@@ -89,6 +116,12 @@ def postprocess_cam_deltas_to_colmap(
+ 
+         anchor = demo_base.get("anchor_sim", {}) or demo_cam.get("anchor_sim", {})
+         ayaw = float(anchor.get("yaw", 0.0)) if anchor else 0.0
++        # ★ The base-anchor fix moves the anchor YAW by 44-55 deg while the SAMPLES stay in the old
++        # frame. sample_and_ik_unified subtracts that shift when it composes base_deltas, so this
++        # lookup must subtract it too -- otherwise every novel pose misses the key and is dropped as
++        # "no cam_pos_local" AFTER its IK has already run (~13 min per pose, thrown away).
++        # Missing on legacy runs -> 0.0 -> exactly the old behaviour.
++        ashift = float(demo_base.get("anchor_yaw_shift", 0.0) or 0.0)
+ 
+         lookup = {}
+         for s in demo_base.get("samples", []):
+@@ -96,9 +129,20 @@ def postprocess_cam_deltas_to_colmap(
+                 continue
+             dx = round(float(s["dx"]), 4)
+             dy = round(float(s["dy"]), 4)
+-            dyaw_raw = float(s["yaw"]) - ayaw
++            dyaw_raw = float(s["yaw"]) - ayaw - ashift
+             dyaw = round(float(np.arctan2(np.sin(dyaw_raw), np.cos(dyaw_raw))), 4)
+             lookup[(dx, dy, dyaw)] = (s["cam_pos_local"], s["cam_quat_local"])
++            # ★ (dx, dy) FALLBACK. THE SAME FALLBACK ALREADY EXISTED IN
++            #   pipeline-momasplat/colmap_deltas_from_sampler.py AND WAS NEVER PORTED HERE --
++            #   and THIS is the copy sample_and_ik_unified.py imports. Measured 2026-10-19 on
++            #   runs/real_novel_hc: all four novel poses were IK'd (4/4 reachable), rendered
++            #   157 frames each, and then DROPPED here because the key missed by 0.1440 rad =
++            #   8.25 deg -- the probe/render yaw offset. ~13 min of IK per pose, discarded,
++            #   with the run exiting 0 and compositing the origin alone. No real novel
++            #   viewpoint had ever been produced.
++            #   (dx, dy) identifies a sample uniquely unless two draws share a translation.
++            lookup.setdefault(("xy", dx, dy), []).append(
++                (s["cam_pos_local"], s["cam_quat_local"]))
+ 
+         base_deltas = demo_cam.get("base_deltas", [])
+         new_cam_deltas = []
+@@ -109,14 +153,43 @@ def postprocess_cam_deltas_to_colmap(
+                 new_cam_deltas.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+                 continue
+             key = (round(float(bd[0]), 4), round(float(bd[1]), 4), round(float(bd[3]), 4))
+-            if key not in lookup:
+-                missing += 1
+-                new_cam_deltas.append(None)
+-                continue
+-            pos_sim, quat_sim = lookup[key]
+-            new_cam_deltas.append(
+-                _compute_colmap_delta(pos_sim, quat_sim, R_scene, t_scene, delta_scale)
+-            )
++            if key in lookup:
++                pos_sim, quat_sim = lookup[key]
++            else:
++                _xy = lookup.get(("xy", round(float(bd[0]), 4), round(float(bd[1]), 4)), [])
++                if len(_xy) != 1:
++                    # ★ LOUD. This discards a pose whose IK and robot render are already paid
++                    #   for, and it used to be one INFO line among thousands.
++                    print(f"[DROP] {demo_name}: bd={bd} has no matching sample. dyaw key "
++                          f"{key[2]} not in {sorted(k[2] for k in lookup if len(k) == 3)}; "
++                          f"(dx, dy) fallback found {len(_xy)} candidates. "
++                          "THE IK FOR THIS POSE IS BEING THROWN AWAY.", flush=True)
++                    missing += 1
++                    new_cam_deltas.append(None)
++                    continue
++                print(f"[INFO] {demo_name}: dyaw key missed for bd={bd}; matched on (dx, dy). "
++                      "The sampler's dyaw and this lookup's disagree -- see "
++                      "sample_and_ik_unified.py's dyaw_raw.", flush=True)
++                pos_sim, quat_sim = _xy[0]
++            _cd = _compute_colmap_delta(pos_sim, quat_sim, R_scene, t_scene, delta_scale)
++            # ★ TORSO. cam_pos_local is captured BEFORE the torso lift is applied, and the lookup
++            # key above is (dx, dy, dyaw) with NO dtorso in it -- so this rebuild silently threw away
++            # the torso-aware delta that sample_and_ik_unified had already composed. The robot then
++            # rendered from a lowered camera while the scene and object rendered from the original
++            # height: measured gripper<->object gap 2.6 cm (no torso) vs 15.8-17.4 cm (-12 cm torso).
++            # Both this delta and head FK are in METRES, so they compose directly.
++            _dt = float(bd[2]) if len(bd) > 2 else 0.0
++            if _dt != 0.0 and baseline_torso_by_demo:
++                _t0 = baseline_torso_by_demo.get(demo_name)
++                _hjs = demo_cam.get("head_joints") or []
++                _i = len(new_cam_deltas)
++                if _t0 is not None and _i < len(_hjs):
++                    _h1, _h2 = float(_hjs[_i][0]), float(_hjs[_i][1])
++                    _cd = _mat_to_cd(_cd_to_mat(_cd) @ _torso_cam_delta(_h1, _h2, _t0, _dt))
++                else:
++                    print(f"[WARN] {demo_name}: dtorso={_dt} but no baseline torso / head joints; "
++                          f"cam_delta will be torso-blind")
++            new_cam_deltas.append(_cd)
+ 
+         keep_idx = [i for i, cd in enumerate(new_cam_deltas) if cd is not None]
+         if len(keep_idx) != len(base_deltas):
+diff --git a/sample_and_ik_unified.py b/sample_and_ik_unified.py
+index bf5fbf1..2a5abd7 100644
+--- a/sample_and_ik_unified.py
++++ b/sample_and_ik_unified.py
+@@ -36,6 +36,32 @@ from sample_base_deltas_ik_perturbed_cam_deltas import (
+     _cam_delta_opt,
+ )
+ from sample_base_deltas_ik_perturbed import BaseDeltaIKPerturbedSampler
++import head_fk as _head_fk
++
++
++def _cd_to_mat(d):
++    """cam_delta [tx,ty,tz, rx,ry,rz(deg)] -> 4x4 local transform (matches apply_cam_delta)."""
++    M = np.eye(4)
++    M[:3, :3] = Rotation.from_euler("xyz", np.asarray(d[3:6], float), degrees=True).as_matrix()
++    M[:3, 3] = np.asarray(d[:3], float)
++    return M
++
++
++def _mat_to_cd(M):
++    return [float(x) for x in M[:3, 3]] + \
++           [float(x) for x in Rotation.from_matrix(M[:3, :3]).as_euler("xyz", degrees=True)]
++
++
++def _torso_cam_delta(head_1, head_2, torso0, dtorso):
++    """Local-frame camera transform produced purely by the torso lift, from head FK."""
++    A = _head_fk.t_base_xtion_optical(head_1, head_2, torso0)
++    B = _head_fk.t_base_xtion_optical(head_1, head_2, torso0 + dtorso)
++    return np.linalg.inv(A) @ B
++
++
++def _compose_cam_delta(d_base, M_torso):
++    """T_new = T_old @ D_base @ D_torso."""
++    return _mat_to_cd(_cd_to_mat(d_base) @ M_torso)
+ from h5_utils import parse_h5_from_dsets
+ 
+ from local_og_session import LocalOGSession
+@@ -177,6 +203,24 @@ class SampleAndIKUnified(BaseDeltaIKPerturbedCamDeltasSampler):
+         if result is None:
+             return None
+ 
++        # ★ REPLAY_SAMPLES_JSON (2026-09-13) -- re-render an ALREADY-GENERATED pose EXACTLY.
++        # The janitor frees rendered_robot once an episode has a video, so producing layer masks
++        # for a delivered episode needs a re-render, and the base delta must be the SAME one.
++        # Re-drawing from the seed is NOT reliable: _draw_deltas batches `num_samples - accepted`,
++        # so num_samples changes the sequence, and the gen_snap* configs were reseeded 21 -> 10N on
++        # 2026-09-12. But the original root's base_delta_ik_perturbed.json records the entire
++        # result["samples"] list -- dx/dy/yaw, reachable, projection_reject, cam_pos_local,
++        # cam_quat_local, head_1/head_2 -- so replaying it is bit-exact and takes the seed out of
++        # the question altogether. anchor_sim and the anchor-yaw shift are derived from obs/base
++        # below with no RNG, so they reproduce on their own and are deliberately NOT replayed.
++        _rp = os.environ.get("REPLAY_SAMPLES_JSON", "").strip()
++        if _rp:
++            with open(_rp) as _f:
++                _rec = json.load(_f)["demos"][demo_name]["samples"]
++            print(f"[REPLAY] {demo_name}: {len(result.get('samples', []))} freshly sampled -> "
++                  f"{len(_rec)} REPLAYED from {_rp}", flush=True)
++            result["samples"] = _rec
++
+         # ---- origin pose capture (mirrors parent's process_demo L130-L191) ----
+         h5_path = os.path.join(self.config["h5_demo_dir"], f"{demo_name}.h5")
+         dsets, _T = self._load_demo_h5(h5_path)
+@@ -191,6 +235,64 @@ class SampleAndIKUnified(BaseDeltaIKPerturbedCamDeltasSampler):
+             return result
+         cam_yaw_offset = float(result["summary"].get("cam_yaw_offset", 0.0))
+         anchor_sim = result.get("anchor_sim")
++
++        # ★ ANCHOR FROM THE RECORDED BASE (2026-09-01). The sampler DERIVES the anchor by
++        # back-projecting the COLMAP scene camera through a head offset
++        # (sample_base_deltas_ik_combined.py: anchor.x = cam_x - (ca*hx - sa*hy)), so any error in
++        # that derivation displaces the ROBOT. MEASURED on demo_32: derived (0.733741, 0.459776)
++        # vs the robot's own recorded obs/base (0.747192, 0.484642) -- 2.83 cm apart, with the YAW
++        # agreeing to 1e-6, which is exactly what a position-only derivation error looks like.
++        # That 2.83 cm displaces the whole arm at the ORIGIN pose, and it is the SAME 2.83 cm seen
++        # between Isaac's camera and the scene camera. obs/base is proprioception, exact, and
++        # constant through a manipulation demo. ANCHOR_FROM_RECORDED_BASE=0 restores the old anchor.
++        # ★ THE SAMPLES WERE DRAWN AROUND THE *DERIVED* ANCHOR. If we replace that anchor below,
++        # every sampled yaw is still expressed in the OLD frame while yaw_at_origin moves to the NEW
++        # one, so dyaw silently picks up the whole approach rotation (44-55 deg on this capture).
++        # Reset per demo so a demo whose anchor block fails cannot inherit the previous demo's shift.
++        self._anchor_yaw_shift = 0.0
++        if anchor_sim is not None and os.environ.get("ANCHOR_FROM_RECORDED_BASE", "1") == "1":
++            try:
++                import h5py as _h5b
++                _hp = os.path.join(self.config["h5_demo_dir"], f"{demo_name}.h5")
++                with _h5b.File(_hp, "r") as _hf:
++                    if "base" in _hf["obs"]:
++                        _ms = int(_hf.attrs.get("man_start_index", 0))
++                        # BASE_ANCHOR_ROW0=1 restores the OLD (buggy) row-0 anchor. Off by default; it exists only
++                        # so a "before" half can be generated for an A/B without reverting the fix globally.
++                        if os.environ.get("BASE_ANCHOR_ROW0", "0") == "1": _ms = 0
++                        # ROW 0 IS THE START OF THE APPROACH, NOT THE MANIPULATION BASE.
++                        # The old comment ("the base is constant through a manipulation demo")
++                        # was true of the manip-only capture. THIS capture carries a 170-frame
++                        # approach prefix in which the base DRIVES: measured on demo_71,
++                        # 44.76 cm and 55.2 deg between row 0 and row 170, then 0.00 cm after.
++                        # Anchoring at row 0 rotates every novel pose about a point ~45 cm from
++                        # the robot's real base -- zero error at dyaw=0, ~25 cm at 32 deg.
++                        _bb = np.asarray(_hf["obs"]["base"][_ms], dtype=np.float64)
++                        _dx = float(np.hypot(_bb[0] - float(anchor_sim["x"]),
++                                             _bb[1] - float(anchor_sim["y"])))
++                        self._log.info(
++                            f"[ANCHOR] {demo_name}: derived=({float(anchor_sim['x']):.6f},"
++                            f"{float(anchor_sim['y']):.6f},{float(anchor_sim['yaw']):.6f}) -> "
++                            f"recorded obs/base=({_bb[0]:.6f},{_bb[1]:.6f},{_bb[2]:.6f})  "
++                            f"moved {_dx*100:.2f} cm")
++                        # How far the anchor YAW moved. dyaw is corrected by exactly this below.
++                        # Pre-fix (_ms = 0) the derived and recorded yaws agree to ~1e-4, so this is
++                        # 0.0 and the correction is a NO-OP -- it only cancels what the fix introduced.
++                        _dyw = float(anchor_sim["yaw"]) - float(_bb[2])
++                        self._anchor_yaw_shift = float(np.arctan2(np.sin(_dyw), np.cos(_dyw)))
++                        self._log.info(f"[ANCHOR] {demo_name}: anchor yaw moved "
++                                       f"{np.degrees(self._anchor_yaw_shift):+.2f} deg; dyaw corrected by that")
++                        anchor_sim = {"x": float(_bb[0]), "y": float(_bb[1]), "yaw": float(_bb[2])}
++                        result["anchor_sim"] = anchor_sim   # so the compositor sees the SAME anchor
++                        # sample_and_ik_postprocess rebuilds its lookup key as
++                        # (dx, dy, yaw_sample - anchor_yaw). We subtract the shift when building
++                        # base_deltas, so it must subtract the same thing or EVERY novel pose
++                        # misses the lookup and is dropped as "no cam_pos_local".
++                        result["anchor_yaw_shift"] = self._anchor_yaw_shift
++            except Exception as _e:
++                self._log.info(f"[ANCHOR] {demo_name}: recorded-base anchor failed ({_e}); "
++                               f"keeping derived anchor")
++
+         capture_anchor = None if bool(
+             self.config.get("disable_anchor_placement", False)) else anchor_sim
+         pC0, qC0, origin_yaw, yaw_at_origin = self._capture_origin_cam(
+@@ -229,18 +331,52 @@ class SampleAndIKUnified(BaseDeltaIKPerturbedCamDeltasSampler):
+         cam_deltas  = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
+         head_joints = [[round(h1_0, 6), round(h2_0, 6)]]
+ 
+-        self._log.info(f"[{demo_name}] render_pose origin")
+-        render_pose(
+-            sess.env, sess.robot, sess.arm_idx, sess.base_idx, sess.cam, self._log,
+-            dsets=dsets,
+-            pose_idx=0,
+-            pose=np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32),
+-            head_override=[h1_0, h2_0],
+-            anchor_sim=anchor_sim_arg,
+-            gen_start_idx=gen_start_idx, gen_end_idx=gen_end_idx,
+-            out_dir_demo=out_dir_demo, out_dir_overlay=out_dir_overlay,
+-            args=ik_args, cam_offset=self._cam_offset,
+-            demo_stem=demo_name, frame_times=self._frame_times,
++        # ORIGIN_LAST=1: the origin pose is already proven, so render the NOVEL poses first and do
++        # the origin at the end. Nothing is skipped -- only reordered -- so the output is identical,
++        # it just arrives in a more useful order (~22 min sooner to the first novel view).
++        # ONLY_POSE_IDX="2" renders JUST that sampled pose. The sampler still draws the same
++        # sequence from the seed, so pose 2 is the pose it would always have been -- only the
++        # expensive render_pose calls for the others are skipped. For getting a verdict on one
++        # novel pose without paying ~20 min each for the origin and the intermediate pose.
++        # ★ BROKEN AS A/B TOOL: acceptance of a sampled pose is decided INSIDE render_pose, so skipping it
++        # accepts poses that would have been rejected and the pose at a given index CHANGES.
++        # Only safe when you do not need the same poses as a previous run.
++        _only = os.environ.get("ONLY_POSE_IDX", "").strip()
++        _sel = {int(x) for x in _only.split(",")} if _only else None
++        _origin_args = None
++        _oponly = os.environ.get("REPLAY_ONLY_POSE", "").strip()
++        if _oponly and "0_0_0_0" not in {x.strip() for x in _oponly.split(",")}:
++            self._log.info(f"[{demo_name}] REPLAY_ONLY_POSE={_oponly} -> skipping the origin render")
++        elif _oponly:
++            self._log.info(f"[{demo_name}] render_pose origin (requested by REPLAY_ONLY_POSE)")
++            render_pose(
++                sess.env, sess.robot, sess.arm_idx, sess.base_idx, sess.cam, self._log,
++                dsets=dsets, pose_idx=0,
++                pose=np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32),
++                head_override=[h1_0, h2_0], anchor_sim=anchor_sim_arg,
++                gen_start_idx=gen_start_idx, gen_end_idx=gen_end_idx,
++                out_dir_demo=out_dir_demo, out_dir_overlay=out_dir_overlay,
++                args=ik_args, cam_offset=self._cam_offset,
++                demo_stem=demo_name, frame_times=self._frame_times,
++            )
++        elif _sel is not None and 0 not in _sel:
++            self._log.info(f"[{demo_name}] ONLY_POSE_IDX={_only} -> skipping the origin render")
++        elif os.environ.get("ORIGIN_LAST", "0") == "1":
++            self._log.info(f"[{demo_name}] ORIGIN_LAST=1 -> novel poses first, origin at the end")
++            _origin_args = True
++        else:
++            self._log.info(f"[{demo_name}] render_pose origin")
++            render_pose(
++                sess.env, sess.robot, sess.arm_idx, sess.base_idx, sess.cam, self._log,
++                dsets=dsets,
++                pose_idx=0,
++                pose=np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32),
++                head_override=[h1_0, h2_0],
++                anchor_sim=anchor_sim_arg,
++                gen_start_idx=gen_start_idx, gen_end_idx=gen_end_idx,
++                out_dir_demo=out_dir_demo, out_dir_overlay=out_dir_overlay,
++                args=ik_args, cam_offset=self._cam_offset,
++                demo_stem=demo_name, frame_times=self._frame_times,
+         )
+ 
+         # ---- iterate accepted samples, IK each, drop on IK failure ----
+@@ -254,18 +390,245 @@ class SampleAndIKUnified(BaseDeltaIKPerturbedCamDeltasSampler):
+             bx = float(s["dx"])
+             by = float(s["dy"])
+             yaw_sample = float(s["yaw"])
+-            dyaw_raw = yaw_sample - yaw_at_origin
++            # ★★★★★ dyaw's CORRECT FORM DEPENDS ON HOW THE ORIGIN CAMERA WAS CAPTURED, and
++            #   getting this wrong is domain-fatal in BOTH directions. MEASURED 2026-10-20.
++            #
++            #   `_capture_origin_cam` is called with anchor_sim=capture_anchor, which is None
++            #   exactly when `disable_anchor_placement` is set (real). In that case
++            #   `yaw_at_origin` is a CAMERA bearing to the centroid and has no relation to the
++            #   recorded base heading, so subtracting it leaves the renderer at a different
++            #   yaw from the one the probe approved. On real demo_59 that gap was 8.29 deg,
++            #   which made the COLMAP cam-delta lookup key miss and SILENTLY DROPPED every
++            #   novel pose after its IK had run (1 of 5 poses survived; now 5 of 5).
++            #
++            #   When the anchor WAS used (sim), `yaw_at_origin` IS the anchor yaw and the
++            #   existing algebra is already in the anchor's frame. Forcing the "about the
++            #   recorded anchor" form there shifts the pose by `anchor_yaw_shift`, which is
++            #   0.0005 deg on real but **54.71 deg** on sim:
++            #       sim demo_8  -6.02 deg perturbation -> +47.67 deg
++            #                   41 IK failures, 0 frames rendered, NO h5 at all
++            #       (runs/sim_dyawfix vs runs/sim_yawclip, same seed and config)
++            #   The cam-delta lookup was fine there -- "wrote 2 colmap-frame cam_deltas,
++            #   missing=0" -- the pose simply became unreachable. A too-wide envelope does not
++            #   lower quality, it silently yields nothing.
++            #
++            #   ⇒ Pick the form by the SAME condition that decided the capture. Do not make
++            #     this a domain check or an env var: it follows from how the origin camera was
++            #     defined, and tying it to that keeps the two in step by construction.
++            if capture_anchor is None:
++                _anchor_yaw = (float(anchor_sim["yaw"]) if anchor_sim is not None
++                               else yaw_at_origin + getattr(self, "_anchor_yaw_shift", 0.0))
++                dyaw_raw = yaw_sample - _anchor_yaw
++            else:
++                dyaw_raw = yaw_sample - yaw_at_origin - getattr(self, "_anchor_yaw_shift", 0.0)
+             dyaw = float(np.arctan2(np.sin(dyaw_raw), np.cos(dyaw_raw)))
+-            bd = [round(bx, 6), round(by, 6), 0.0, round(dyaw, 6)]
++            # TORSO VARIATION (env TORSO_DELTA_RANGE="lo,hi" in metres; unset/empty = 0.0 = the old
++            # behaviour). NOTE: the unified pipeline builds base_deltas HERE rather than in
++            # BaseDeltaIKPerturbedCamDeltasSampler's loop, so the torso slot must be filled in this
++            # file -- patching the parent class has NO effect on this code path (that mistake cost
++            # two full prototype runs that silently produced dtorso=0 for every pose).
++            # All recorded demos sit at torso ~0.34 m against a URDF limit of [0, 0.35], i.e. the top
++            # of travel, so only NEGATIVE deltas are useful. ik_pipeline_rpc sets torso_lift_joint
++            # BEFORE solving IK, so the hand is driven back to the same world pose and only the
++            # viewpoint moves. Clamped so baseline+delta stays inside [0, 0.35].
++            _tr = os.environ.get("TORSO_DELTA_RANGE", "").strip()
++            dtorso = 0.0
++            _baseline_torso = float(np.asarray(dsets["torso"])[gen_start_idx])
++            # needed by postprocess_cam_deltas_to_colmap, which rebuilds cam_deltas from the
++            # PRE-torso cam_pos_local and would otherwise drop the torso term entirely.
++            if not hasattr(self, "_baseline_torso_by_demo"):
++                self._baseline_torso_by_demo = {}
++            self._baseline_torso_by_demo[demo_name] = _baseline_torso
++            if _tr:
++                _lo, _hi = (float(x) for x in _tr.split(","))
++                dtorso = float(np.random.uniform(_lo, _hi))
++                dtorso = float(np.clip(_baseline_torso + dtorso, 0.0, 0.35) - _baseline_torso)
++            bd = [round(bx, 6), round(by, 6), round(dtorso, 4), round(dyaw, 6)]
+             h1 = float(s.get("head_1", h1_0))
+             h2 = float(s.get("head_2", h2_0))
++            # ★ FREEZE THE HEAD AT NOVEL POSES (2026-08-31).
++            # Same failure the torso comment below describes: the sampler captures cam_pos_local /
++            # cam_quat_local for the delta, but render_pose then re-aims the HEAD by head_override.
++            # The robot is therefore rendered from a head camera the cam_delta does not describe,
++            # while the scene and object use the cam_delta camera -- so the arm decouples from the
++            # object, only at novel poses, by exactly the head rotation (measured: tilt 7.5 deg,
++            # pan 4.4 deg -> ~200 px, which is the "gripper holding air" the user sees).
++            # Keeping the head at the RECORDED joints makes the two cameras identical again.
++            # FREEZE_HEAD=0 restores the re-aiming.
++            # ★★ DEFAULT FLIPPED TO 0 ON 2026-10-20, AFTER MEASURING IT. The comment above is
++            #   kept because it records a real symptom, but its CONCLUSION IS BACKWARDS:
++            #   freezing the head does not prevent the layers decoupling at a novel pose, it
++            #   CAUSES it. `cam_pos_local` is captured AFTER `_retarget_head`, so the cam_delta
++            #   describes the RETARGETED camera; reverting the head here renders the ROBOT from
++            #   a camera the scene and object layers are not using.
++            #   MEASURED (bottle centroid -> nearest rendered robot pixel; the ORIGIN pose is
++            #   the calibrated known positive at 1-10 px):
++            #       rendered yaw   FREEZE_HEAD=1   FREEZE_HEAD=0
++            #       +2.0 deg          120 px           --
++            #       +7.2 deg           63 px           --
++            #      -11.3 deg          444 px       92-130 px
++            #   ★ SIM IS NOT IMMUNE, IT GOT LUCKY. Sim measured coherent (9 px) with the head
++            #     frozen only because the one sample that passed its probe needed a +0.84 deg /
++            #     -1.67 deg retarget; the other three sim draws needed 7-14 deg and would have
++            #     decoupled the same way. "Sim works" here was survivorship.
++            #   ★★★★★ AND THEN RE-MEASURED PROPERLY THE SAME DAY -- **THE NUMBERS ABOVE ARE
++            #     WRONG AND THE DEFAULT IS BACK TO 1.** They came from segmenting the object by
++            #     HUE in the composite, which picked up the orange fruit, a red book and the
++            #     yellow floor. The compositor already writes the exact object layer as
++            #     `frames/<demo>/<pose>/<frame>_object.png` (RGBA); using it gives:
++            #         rendered yaw   FREEZE_HEAD=1   FREEZE_HEAD=0
++            #         0.0 (origin)       12 px          12 px   (control)
++            #         +4.5 deg           23 px         373 px
++            #         +6.4 deg           68 px         307 px
++            #         +7.2 deg           81 px         317 px
++            #        -11.3 deg          434 px         144 px
++            #     FREEZING IS BETTER ACROSS THE USABLE ENVELOPE and only loses at -11.3 deg,
++            #     which is outside it anyway. The retarget is NOT the fix for the novel-pose
++            #     decoupling; the error grows with yaw in BOTH modes, which points at the novel
++            #     CAMERA construction (see CAM_LAT_M / head_fk offsets in
++            #     render_cam_delta_nvs.py), not at the head.
++            #   ★ USE `bin/momasplat verify --run <name>` FOR THIS. Do not re-derive it with a
++            #     colour detector; that is what produced the wrong answer.
++            if os.environ.get("FREEZE_HEAD", "1") == "1":
++                if abs(h1 - h1_0) > 1e-6 or abs(h2 - h2_0) > 1e-6:
++                    self._log.info(f"[{demo_name}] FREEZE_HEAD: head ({h1:.4f},{h2:.4f}) -> "
++                                   f"recorded ({h1_0:.4f},{h2_0:.4f})")
++                h1, h2 = h1_0, h2_0
+             hj = [round(h1, 6), round(h2, 6)]
+ 
+             pC = np.asarray(s["cam_pos_local"], dtype=np.float64)
+             qC = np.asarray(s["cam_quat_local"], dtype=np.float64)
+             cd_sim = _cam_delta_opt(pC0, qC0, pC, qC)
++            # TORSO-AWARE CAMERA DELTA.
++            # cam_pos_local is captured by the base sampler BEFORE the torso lift is applied (the
++            # torso is only set later, inside render_pose, just before IK). So with a nonzero dtorso
++            # the ROBOT is rendered from a head camera that moved with the torso while the SCENE and
++            # OBJECT are rendered from a camera at the original height -- every layer offset by the
++            # torso travel, and the arm visibly decoupled from the object.
++            # cam_delta encodes a LOCAL transform D with T_new = T_old @ D, so the base-motion part
++            # composes with the torso part as D_total = D_base @ D_torso, where D_torso comes
++            # straight from head FK. Identity when dtorso == 0, so this is a no-op for every
++            # non-torso run.
++            if dtorso != 0.0:
++                cd_sim = _compose_cam_delta(cd_sim, _torso_cam_delta(h1, h2, _baseline_torso, dtorso))
+ 
+             pose_idx = len(base_deltas)
++            # ---- FAR-POSE TARGETING (2026-09-12). Default OFF: unset FAR_MIN_DXY changes nothing.
++            # The sampler draws base poses at random and screens them for reachability; nothing
++            # steers them toward the FAR end, so novel views far from any captured camera are
++            # hit by luck. Measured: a camera only reaches >=20 cm from the nearest training view
++            # when |dxy| >= 20 cm (0 of 104 episodes below that ever did), and reachability falls
++            # off hard above it (|dxy| 20-25 cm accepted 45%, 25-30 cm 54%, 30+ cm 0 of 7).
++            # Filtering on |dxy| rather than on the camera distance itself is deliberate: |dxy| is
++            # available here in SIM units with no frame conversion, and it is a strict prerequisite.
++            # FAR_MAX_RENDER caps renders per demo so a lane returns a far pose in one IK slot
++            # instead of spending hours on near ones we already have plenty of.
++            _fmin = os.environ.get("FAR_MIN_DXY", "").strip()
++            if _fmin:
++                _r = float(np.hypot(bd[0], bd[1]))
++                _cap = int(os.environ.get("FAR_MAX_RENDER", "0") or 0)
++                _done = getattr(self, "_far_rendered", 0)
++                # ★ VOIDS COME FROM YAW AND -dx, NOT FROM DISTANCE (measured 2026-09-12).
++                # Far poses within the paper's +/-20 deg and with dx > 0 render CLEAN
++                # (void 0.00-0.81% at 25-33 cm); the contaminated ones are |dyaw| ~39 deg
++                # (void 23-49%) or dx < 0. The nave scene splat is blind at the corner the
++                # navigation capture never reached, and a big yaw swings the frustum into it.
++                _ymax = float(os.environ.get("FAR_MAX_DYAW_DEG", "0") or 0)
++                _dxmin = os.environ.get("FAR_MIN_DX", "").strip()
++                # ★ TARGET_DIST_MIN/MAX filter on the ACTUAL distance to the nearest scene-splat
++                # training view, not on |dxy|. |dxy| is a bad proxy: measured 2026-09-13, a 19.7 cm
++                # base move landed 0.5 cm from training on demo_34 (it moved TOWARD the nav
++                # coverage) and 25.4 cm on demo_9. Direction dominates magnitude, so |dxy| banding
++                # hit its target band only 2 times in 9. Distance is cheap to evaluate here.
++                _tmin = os.environ.get("TARGET_DIST_MIN", "").strip()
++                _tmax = os.environ.get("TARGET_DIST_MAX", "").strip()
++                if _tmin or _tmax:
++                    if not hasattr(self, "_dt"):
++                        import numpy as _np
++                        from scipy.spatial import cKDTree as _KD
++                        _z = _np.load("/data-local/arnavb21/scratchpad/dist_targeting.npz")
++                        self._dt = (_KD(_z["train"]), _z)
++                    _tree, _z = self._dt
++                    _ck, _ak = f"cam_{demo_name}", f"anchor_{demo_name}"
++                    if _ck in _z:
++                        _cam = _z[_ck]; _anc = _z[_ak]
++                        _c, _s2 = np.cos(bd[3]), np.sin(bd[3])
++                        _Rz = np.array([[_c, -_s2, 0.], [_s2, _c, 0.], [0., 0., 1.]])
++                        _mv = (_Rz @ (_cam - _anc).T).T + _anc + np.array([bd[0], bd[1], 0.0])
++                        _dist = float(np.median(_tree.query(_mv)[0]) * 100.0)
++                        if (_tmin and _dist < float(_tmin)) or (_tmax and _dist > float(_tmax)):
++                            self._log.info(f"[{demo_name}] DIST-SKIP pose_idx={pose_idx} "
++                                           f"dist={_dist:.1f} cm (want {_tmin}-{_tmax})")
++                            base_deltas.append(bd); cam_deltas.append(cd_sim); head_joints.append(hj)
++                            continue
++                        self._log.info(f"[{demo_name}] DIST-OK pose_idx={pose_idx} dist={_dist:.1f} cm")
++                # FAR_MAX_DXY closes the band. Targeting a DISTANCE band (e.g. 20-25 cm from the
++                # nearest training view) needs an upper bound as well as a lower one; with only
++                # FAR_MIN_DXY the sampler keeps returning poses far beyond the band.
++                _fmax = os.environ.get("FAR_MAX_DXY", "").strip()
++                _bad = (_ymax and abs(np.degrees(bd[3])) > _ymax) or \
++                       (_dxmin and bd[0] < float(_dxmin)) or \
++                       (_fmax and _r > float(_fmax))
++                if _r < float(_fmin) or _bad or (_cap and _done >= _cap):
++                    self._log.info(f"[{demo_name}] FAR-SKIP pose_idx={pose_idx} |dxy|={_r:.3f} "
++                                   f"dyaw={np.degrees(bd[3]):+.1f} dx={bd[0]:+.3f} "
++                                   f"(min {_fmin}, ymax {_ymax}, dxmin {_dxmin or '-'}, "
++                                   f"rendered {_done}/{_cap})")
++                    base_deltas.append(bd); cam_deltas.append(cd_sim); head_joints.append(hj)
++                    continue
++                self._far_rendered = _done + 1
++                self._log.info(f"[{demo_name}] FAR-RENDER pose_idx={pose_idx} |dxy|={_r:.3f}")
++            # ★ REPLAY_ONLY_POSE="dx_dy_dt_dyaw[,...]" -- select the pose BY VALUE, never by index.
++            # ONLY_POSE_IDX is not safe for re-rendering a known episode: the index depends on how
++            # many earlier samples were accepted, and the two provenance files do not even agree on
++            # the order. On v20snap3gen_demo_65, cam_deltas.json lists the target at base_deltas[2]
++            # while base_delta_ik_perturbed.json has it as samples[0] -- so an index taken from one
++            # file selects the wrong pose under the other. The delta string is the identity the h5
++            # filename uses, so matching on it needs no index arithmetic anywhere.
++            # ★ MAX_DYAW_DEG (2026-09-13) -- skip poses the arm cannot reach BEFORE paying for IK.
++            # Measured over 3 h of production: poses that produce a usable episode have |dyaw|
++            # median 13 deg, max 23. Poses that fail have median 23, max 52 -- they either return
++            # "IK produced 0 robot frames" or a FROZEN arm that episode_qc deletes, after burning
++            # 12-25 min of a lane. 56% of finished poses were being thrown away this way.
++            # NOTE: this is NOT the old FAR_MAX_DYAW_DEG, which lives inside the `if FAR_MIN_DXY:`
++            # block and is applied to a bd[3] that still carried the anchor-yaw shift. bd[3] here is
++            # the TRUE perturbation -- `dyaw_raw` already subtracts self._anchor_yaw_shift above.
++            _mdy = os.environ.get("MAX_DYAW_DEG", "").strip()
++            if _mdy and abs(np.degrees(bd[3])) > float(_mdy):
++                self._log.info(f"[{demo_name}] DYAW-SKIP pose_idx={pose_idx} "
++                               f"dyaw={np.degrees(bd[3]):+.1f} deg > {_mdy} (unreachable band)")
++                base_deltas.append(bd); cam_deltas.append(cd_sim); head_joints.append(hj)
++                continue
++
++            _op = os.environ.get("REPLAY_ONLY_POSE", "").strip()
++            if _op:
++                _posestr = "_".join("%g" % round(v, 4) for v in bd)
++                if _posestr not in {x.strip() for x in _op.split(",")}:
++                    self._log.info(f"[{demo_name}] REPLAY_ONLY_POSE -> skipping pose_idx {pose_idx} "
++                                   f"{_posestr}")
++                    base_deltas.append(bd); cam_deltas.append(cd_sim); head_joints.append(hj)
++                    continue
++                self._log.info(f"[{demo_name}] REPLAY_ONLY_POSE MATCH pose_idx={pose_idx} {_posestr}")
++            elif _sel is not None and pose_idx not in _sel:
++                # log bd too: a DRY pass (ONLY_POSE_IDX set to an index that cannot occur) then
++                # reveals the pose_idx -> delta mapping without rendering anything, which is how a
++                # specific already-generated pose is located for re-rendering.
++                self._log.info(f"[{demo_name}] ONLY_POSE_IDX={_only} -> skipping pose_idx {pose_idx} bd={bd}")
++                base_deltas.append(bd); cam_deltas.append(cd_sim)
++                head_joints.append(hj)
++                continue
++            # ★ REPLAY_EXPECT_POSE: refuse to render anything but the pose we came for. Without
++            # this a silent index shift renders a DIFFERENT viewpoint and the masks would be
++            # attached to the wrong episode -- and nothing downstream would notice.
++            _exp = os.environ.get("REPLAY_EXPECT_POSE", "").strip()
++            if _exp:
++                _want = dict(kv.split(":", 1) for kv in _exp.split(","))
++                _got = "_".join("%g" % round(v, 4) for v in bd)
++                _w = _want.get(str(pose_idx))
++                if _w is None or _got != _w:
++                    raise SystemExit(f"[REPLAY-ASSERT] {demo_name}: pose_idx={pose_idx} is {_got}, "
++                                     f"expected {_w} -- refusing to render")
++                self._log.info(f"[{demo_name}] REPLAY-ASSERT OK pose_idx={pose_idx} {_got}")
+             self._log.info(f"[{demo_name}] render_pose pose_idx={pose_idx} "
+                            f"bd={bd} hj={hj}")
+             success, entry, rendered = render_pose(
+@@ -289,6 +652,22 @@ class SampleAndIKUnified(BaseDeltaIKPerturbedCamDeltasSampler):
+             cam_deltas.append(cd_sim)
+             head_joints.append(hj)
+ 
++        # ---- deferred origin render (ORIGIN_LAST=1) ----
++        if _origin_args:
++            self._log.info(f"[{demo_name}] render_pose origin (deferred to last)")
++            render_pose(
++                sess.env, sess.robot, sess.arm_idx, sess.base_idx, sess.cam, self._log,
++                dsets=dsets,
++                pose_idx=0,
++                pose=np.array([0.0, 0.0, 0.0, 0.0], dtype=np.float32),
++                head_override=[h1_0, h2_0],
++                anchor_sim=anchor_sim_arg,
++                gen_start_idx=gen_start_idx, gen_end_idx=gen_end_idx,
++                out_dir_demo=out_dir_demo, out_dir_overlay=out_dir_overlay,
++                args=ik_args, cam_offset=self._cam_offset,
++                demo_stem=demo_name, frame_times=self._frame_times,
++            )
++
+         # ---- sort by radial distance (matches parent invariant) ----
+         triples = list(zip(base_deltas, cam_deltas, head_joints))
+         triples.sort(key=lambda t: t[0][0] ** 2 + t[0][1] ** 2)
+@@ -377,6 +756,7 @@ class SampleAndIKUnified(BaseDeltaIKPerturbedCamDeltasSampler):
+                         self.scene_pose_dict, self.start_stop,
+                         delta_scale=delta_scale,
+                         ref_frame_key=ref_frame_key,
++                        baseline_torso_by_demo=getattr(self, "_baseline_torso_by_demo", None),
+                     )
+                     with open(perturbed_cam_deltas_json, "w") as f:
+                         json.dump(self._cam_deltas_accum, f, indent=2)
+@@ -479,8 +859,8 @@ def main():
+             "config is missing `sim3_json`. Add the path to the dataset's "
+             "fitted Sim3 JSON (e.g. `sim3_json: <processed_root>/sim3.json`)."
+         )
+-    if "/home/ec2-user/pipeline-momasplat" not in sys.path:
+-        sys.path.insert(0, "/home/ec2-user/pipeline-momasplat")
++    if "/data-local/arnavb21/pipeline-momasplat" not in sys.path:
++        sys.path.insert(0, "/data-local/arnavb21/pipeline-momasplat")
+     import sim3_io
+     sim3_io.set_active(cfg["sim3_json"])
+     print(f"[INFO] Sim3 loaded from {cfg['sim3_json']}", flush=True)
+diff --git a/sample_base_deltas_ik_colmap.py b/sample_base_deltas_ik_colmap.py
+index 92f75a2..8ce67f2 100644
+--- a/sample_base_deltas_ik_colmap.py
++++ b/sample_base_deltas_ik_colmap.py
+@@ -46,10 +46,14 @@ def _stub(name, **attrs):
+ _stub("processing_utils")
+ _stub("processing_utils.object_render_utils",
+       load_runner=None, get_intrinsics=None, render_single_pose_raw=None)
++# compute_centroids.py (post-integration) imports this at module load; the stub only
++# needs build_pose_dict (npz loader), so a no-op path-configurer is safe here.
++_stub("processing_utils.gsplat_path_utils",
++      configure_vendored_gsplat_paths=lambda *a, **k: None)
+ for _n in ("simple_trainer", "tyro"):
+     _stub(_n)
+ 
+-sys.path.insert(0, "/home/ec2-user/pipeline-momasplat")
++sys.path.insert(0, "/data-local/arnavb21/pipeline-momasplat")
+ from compute_centroids import build_pose_dict  # noqa: E402
+ import sim3_io  # noqa: E402
+ 
+diff --git a/sample_base_deltas_ik_perturbed.py b/sample_base_deltas_ik_perturbed.py
+index ff77c92..7c12ebc 100644
+--- a/sample_base_deltas_ik_perturbed.py
++++ b/sample_base_deltas_ik_perturbed.py
+@@ -256,10 +256,40 @@ class BaseDeltaIKPerturbedSampler(BaseDeltaIKCombinedSampler):
+         _psi_samples = []
+         _proj_samples = []
+ 
++        # Anchor pose (sim world) — needed to aim the base at the object from its
++        # ACTUAL world position (anchor + delta), not from the raw delta. Without
++        # this, _cam_aware_base_yaw treats the delta as an absolute position, so
++        # when the anchor is far from the origin the camera points away from the
++        # object (z<0) and every sample is rejected on proj_uv. See fix below.
++        _anc0 = getattr(self, "_current_anchor_sim", None)
++        _ax0 = float(_anc0["x"]) if _anc0 else 0.0
++        _ay0 = float(_anc0["y"]) if _anc0 else 0.0
++        _ayaw0 = float(_anc0["yaw"]) if _anc0 else 0.0
++
++        # ★ FORCE_BASE_SAMPLES="dx,dy,psi;dx,dy,psi;..." (user 09-16): evaluate EXACTLY these base
++        # perturbations instead of drawing random ones. dx,dy are metres from the anchor and psi is
++        # the base yaw relative to the anchor yaw, all in the same convention the sampler uses. Every
++        # downstream check still runs (reachability, camera pose, projection), so a forced pose can
++        # still be rejected -- it is a request, not an override of physics. Unset = old behaviour.
++        _forced = []
++        for _tok in os.environ.get("FORCE_BASE_SAMPLES", "").split(";"):
++            _tok = _tok.strip()
++            if not _tok:
++                continue
++            _a = [float(x) for x in _tok.split(",")]
++            _forced.append((_a[0], _a[1], _a[2] if len(_a) > 2 else 0.0))
++        if _forced:
++            print(f"[FORCE_BASE_SAMPLES] evaluating {len(_forced)} requested base poses", flush=True)
++
+         while len(accepted_xy) < n and draws < max_draws:
+-            batch = self._draw_deltas(rng, n - len(accepted_xy))
++            if _forced:
++                batch = [(f[0], f[1]) for f in _forced]
++                _forced_psi = [f[2] for f in _forced]
++            else:
++                batch = self._draw_deltas(rng, n - len(accepted_xy))
++                _forced_psi = None
+             draws += len(batch)
+-            for dx, dy in batch:
++            for _bi, (dx, dy) in enumerate(batch):
+                 dx = float(dx); dy = float(dy)
+                 # Draw per-candidate perturbations.
+                 if cp_px > 0 and cam_right is not None:
+@@ -278,8 +308,18 @@ class BaseDeltaIKPerturbedSampler(BaseDeltaIKCombinedSampler):
+ 
+                 tx = cx0 + float(d_cent[0])
+                 ty = cy0 + float(d_cent[1])
+-                psi_aim = _cam_aware_base_yaw(dx, dy, tx, ty)
++                # Aim from the base's ACTUAL world position (anchor + delta),
++                # then express the result relative to the anchor (subtract
++                # anchor yaw) so `_total_yaw = _ayaw + psi` recovers the correct
++                # world heading. Fixes: anchor-far-from-origin -> object behind
++                # camera -> all samples rejected on proj_uv.
++                psi_aim = _cam_aware_base_yaw(_ax0 + dx, _ay0 + dy, tx, ty) - _ayaw0
+                 psi = psi_aim + d_yaw
++                if _forced_psi is not None:
++                    psi = float(_forced_psi[_bi])        # the requested base yaw, exactly
++                    # the sampler records d_yaw (not psi), and everything downstream rebuilds the
++                    # yaw as psi_aim + d_yaw -- so store the offset that reproduces the request.
++                    d_yaw = psi - psi_aim
+ 
+                 # yaw_clip: measured on final base yaw (in the frame where 0
+                 # is the un-perturbed facing direction → i.e. cam-aware yaw
+@@ -481,6 +521,82 @@ class BaseDeltaIKPerturbedSampler(BaseDeltaIKCombinedSampler):
+         real_proj = _v2.project_centroid_to_image
+         real_yaw = _v2.yaw_to_face_centroid
+ 
++
++        # ------------------------------------------------------------------
++        # ARM-VISIBILITY REJECT (RECOVERY 170.G / 174.4).
++        # The existing proj_reject_* gate tests the OBJECT centroid ONLY, so a
++        # base delta that swings the ARM out of frame is accepted. Criterion is
++        # NOT an invented threshold: a point that is visible from the SOURCE
++        # (anchor) camera must stay visible from the candidate camera.
++        # Off unless `arm_reject_enable: true`, so every existing run is
++        # byte-identical.
++        # ------------------------------------------------------------------
++        arm_on = bool(self.config.get("arm_reject_enable", False))
++        arm_margin = float(self.config.get("arm_reject_margin_px", 0.0))
++        # Links default to EMPTY on purpose. A link is read LIVE at the
++        # candidate pose, so there is no source-view baseline for it: a link
++        # that is already out of frame in the recorded demo (the shoulder often
++        # is) would reject EVERY candidate, origin included, and silently kill
++        # generation. The EEF path below is world-fixed and DOES have a source
++        # baseline, so it is the safe default. Opt in to links only after
++        # checking they are visible in the recorded frames.
++        arm_link_names = self.config.get("arm_reject_links") or []
++        arm_use_eef_path = bool(self.config.get("arm_reject_use_eef_path", True))
++        arm_links = []
++        if arm_on:
++            for _ln in arm_link_names:
++                if _ln in robot.links:
++                    arm_links.append(_ln)
++                else:
++                    print(f"  [ARM-VIS] link {_ln!r} not on this robot - skipped",
++                          flush=True)
++            print(f"  [ARM-VIS] enabled: links={arm_links} "
++                  f"margin={arm_margin}px eef_path={arm_use_eef_path}", flush=True)
++            if arm_links:
++                print("  [ARM-VIS] WARNING: configured links have NO source-view "
++                      "baseline - if one is out of frame in the recording, every "
++                      "candidate will be rejected. Check the log's reject count.",
++                      flush=True)
++            if not arm_links and not arm_use_eef_path:
++                print("  [ARM-VIS] no usable probe points - gate DISABLED", flush=True)
++                arm_on = False
++
++        # Image window the gate uses. Falls back to the full sensor if the
++        # config does not name one.
++        _W = float(self.config.get("image_width", 2.0 * self.cx))
++        _H = float(self.config.get("image_height", 2.0 * self.cy))
++
++        def _in_frame(u, v, z):
++            return (z > 0.0 and arm_margin <= u <= _W - arm_margin
++                    and arm_margin <= v <= _H - arm_margin)
++
++        # World points that do NOT depend on the candidate base pose: the EEF is
++        # held at the SAME world pose at a novel base (that is the paper's §5.3
++        # invariant and what IK solves for), so the anchor-captured path is valid
++        # for every candidate.
++        arm_world_pts = []
++        if arm_on and arm_use_eef_path:
++            for _fi in frames:
++                _pe = frame_eef.get(_fi)
++                if _pe is not None:
++                    arm_world_pts.append(np.asarray(_pe[0], dtype=np.float64))
++
++        # Baseline visibility, measured from the SOURCE camera. Only points the
++        # source view actually shows are required of the candidate view.
++        arm_ref_visible = None
++        if arm_on and self._first_cam_pos_local and self._first_cam_quat_local:
++            _p0 = np.asarray(self._first_cam_pos_local, dtype=np.float64)
++            _q0 = np.asarray(self._first_cam_quat_local, dtype=np.float64)
++            arm_ref_visible = []
++            for _pt in arm_world_pts:
++                _u, _v, _z = real_proj(_pt, _p0, _q0, self.fx, self.fy,
++                                       self.cx, self.cy)
++                arm_ref_visible.append(_in_frame(_u, _v, _z))
++            print(f"  [ARM-VIS] source view shows "
++                  f"{sum(arm_ref_visible)}/{len(arm_ref_visible)} EEF probe points",
++                  flush=True)
++        arm_rej = {"n": 0}
++
+         cam_capture = []  # (cam_pos, cam_yaw, cam_quat) per sample, post-retarget
+         head_capture = []  # (h1, h2, residual_rad) per sample
+         yaw_idx = {"i": 0}
+@@ -555,6 +671,28 @@ class BaseDeltaIKPerturbedSampler(BaseDeltaIKCombinedSampler):
+                 return (-1e9, -1e9, 0.0)
+             if h2_prac is not None and not (h2_prac[0] <= h2 <= h2_prac[1]):
+                 return (-1e9, -1e9, 0.0)
++            # ---- ARM-VISIBILITY GATE -------------------------------------
++            # Robot is at THIS candidate base pose with the demo's joints
++            # applied and the head retargeted, and pC_new/qC_new is the exact
++            # camera that will render it - so no frame conversion is involved.
++            if arm_on:
++                _bad = 0
++                for _k, _pt in enumerate(arm_world_pts):
++                    if arm_ref_visible is not None and not arm_ref_visible[_k]:
++                        continue          # not visible at the source either
++                    _u, _v, _z = real_proj(_pt, pC_new, qC_new, fx, fy, cx, cy)
++                    if not _in_frame(_u, _v, _z):
++                        _bad += 1
++                for _ln in arm_links:
++                    _lp, _ = robot.links[_ln].get_position_orientation()
++                    _u, _v, _z = real_proj(np.asarray(_lp, dtype=np.float64),
++                                           pC_new, qC_new, fx, fy, cx, cy)
++                    if not _in_frame(_u, _v, _z):
++                        _bad += 1
++                if _bad > 0:
++                    arm_rej["n"] += 1
++                    return (-1e9, -1e9, 0.0)
++
+             return real_proj(target, pC_new, qC_new, fx, fy, cx, cy)
+ 
+         _v2.project_centroid_to_image = _proj_patched
+@@ -572,6 +710,10 @@ class BaseDeltaIKPerturbedSampler(BaseDeltaIKCombinedSampler):
+             _v2.project_centroid_to_image = real_proj
+             _v2.yaw_to_face_centroid = real_yaw
+ 
++        if arm_on:
++            print(f"  [ARM-VIS] rejected {arm_rej['n']} of {len(deltas)} "
++                  f"candidates for taking the arm out of frame", flush=True)
++
+         for idx, s in enumerate(samples):
+             if idx < len(cam_capture):
+                 pos, yaw_l, quat_l = cam_capture[idx]
+diff --git a/sample_base_deltas_ik_perturbed_cam_deltas.py b/sample_base_deltas_ik_perturbed_cam_deltas.py
+index b86140f..b0e36e1 100644
+--- a/sample_base_deltas_ik_perturbed_cam_deltas.py
++++ b/sample_base_deltas_ik_perturbed_cam_deltas.py
+@@ -190,20 +190,38 @@ class BaseDeltaIKPerturbedCamDeltasSampler(BaseDeltaIKPerturbedSampler):
+         cam_deltas  = [[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]
+         head_joints = [[round(h1_0, 6), round(h2_0, 6)]]
+ 
++        _rej = {"unreachable": 0, "proj": 0, "min_xy": 0, "missing": 0}
+         for s in result.get("samples", []):
+             if not s.get("reachable", False):
++                _rej["unreachable"] += 1
+                 continue
+             if s.get("projection_reject", False):
++                _rej["proj"] += 1
+                 continue
+             if s.get("cam_min_xy_sim_reject", False):
++                _rej["min_xy"] += 1
+                 continue
+             if "cam_pos_local" not in s or "cam_quat_local" not in s:
++                _rej["missing"] += 1
+                 continue
+ 
+             bx = float(s["dx"])
+             by = float(s["dy"])
+             yaw_sample = float(s["yaw"])
+-            dtorso = 0.0  # perturbed sampler does not perturb torso
++            # TORSO VARIATION (env TORSO_DELTA_RANGE="lo,hi" in metres; unset/empty = 0.0 = old
++            # behaviour). The torso is a prismatic lift with URDF limits [0, 0.35] m; the recorded
++            # demos all sit at ~0.34, i.e. at the top of its travel, so every original demo shares one
++            # camera height. Sampling a NEGATIVE delta lowers the camera and gives viewpoint diversity
++            # along the one axis the source data has none of. The renderer applies the torso BEFORE
++            # solving IK (ik_pipeline_rpc.py:530), so the hand is driven back to the same world pose
++            # and only the viewpoint moves. Clamped so baseline+delta stays inside [0, 0.35].
++            _tr = os.environ.get("TORSO_DELTA_RANGE", "").strip()
++            dtorso = 0.0
++            if _tr:
++                _lo, _hi = (float(x) for x in _tr.split(","))
++                dtorso = float(np.random.uniform(_lo, _hi))
++                _lim_lo, _lim_hi = 0.0, 0.35
++                dtorso = float(np.clip(original_torso + dtorso, _lim_lo, _lim_hi) - original_torso)
+             # Wrap dyaw into (-π, π] so the stored value is a true minimal
+             # angular perturbation. Without wrapping, `yaw_sample` on the
+             # "other side" of the 2π cut (e.g. -3.7 rad) minus a positive
+@@ -225,6 +243,8 @@ class BaseDeltaIKPerturbedCamDeltasSampler(BaseDeltaIKPerturbedSampler):
+             h2 = float(s.get("head_2", h2_0))
+             head_joints.append([round(h1, 6), round(h2, 6)])
+ 
++        print(f"  [REJECT-TALLY] {demo_name}: candidates={len(result.get('samples', []))} "
++              f"rejected={_rej} accepted={len(base_deltas) - 1}", flush=True)
+         # Sort by ascending radial distance from origin (matches circular).
+         triples = list(zip(base_deltas, cam_deltas, head_joints))
+         triples.sort(key=lambda t: t[0][0] ** 2 + t[0][1] ** 2)
+@@ -393,7 +413,14 @@ class BaseDeltaIKPerturbedCamDeltasSampler(BaseDeltaIKPerturbedSampler):
+         sess = self._connect_og()
+         try:
+             for i, demo_name in enumerate(demos):
+-                if demo_name in master["demos"] and demo_name in self._cam_deltas_accum:
++                # FORCE_RESAMPLE=1 bypasses this. THIS SKIP KILLED AN ENTIRE NIGHT (2026-09-09):
++                # once a demo is in both JSONs it is skipped FOREVER, so every sweeper pass after the
++                # first ran IK for 0 poses, produced 0 robot frames, and the compositor emitted no
++                # h5. The sweeper relaunched a demo every 40 s for 6 hours and made nothing, while
++                # looking perfectly healthy (processes alive, disk fine).
++                if (os.environ.get("FORCE_RESAMPLE", "0") != "1"
++                        and demo_name in master["demos"]
++                        and demo_name in self._cam_deltas_accum):
+                     print(f"[SKIP] {demo_name}: already present in both JSONs.",
+                           flush=True)
+                     continue
+diff --git a/sample_base_deltas_ik_v2.py b/sample_base_deltas_ik_v2.py
+index 219fb91..54738c0 100644
+--- a/sample_base_deltas_ik_v2.py
++++ b/sample_base_deltas_ik_v2.py
+@@ -114,23 +114,31 @@ def resolve_proj_bounds(cfg, image_w, image_h):
+     return (u_margin, image_w - u_margin, v_top, image_h - v_bottom)
+ 
+ 
+-def resolve_probe_frames(T, start_idx, offsets_after_start):
+-    """Return frame indices start_idx + offset for each offset, or None if any
+-    exceeds T (meaning the demo is too short to probe).
++def resolve_probe_frames(T, start_idx, offsets_after_start, task_end_idx=None):
++    """Return frame indices start_idx + offset for each offset, or None if the demo is too short.
+ 
+-    The string sentinel ``"last"`` resolves to ``T - 1`` (final H5 frame)
+-    regardless of start_idx — useful for per-demo "probe at last frame"
+-    without picking a per-demo integer offset.
++    ``"last"`` means "the last frame GENERATION WILL ACTUALLY RENDER", which is the end of the
++    task segment — not the end of the H5.
++
++    ★ FIXED 2026-10-18. It used to resolve to ``T - 1``. On the sim capture the H5 ends when the
++    task does, so the two coincided and this was invisible. On the real capture the H5 keeps
++    rolling well past the manipulation: demo_59's task ends at local frame 161 but T-1 = 584, so
++    EVERY sampled base pose was probed at a frame 423 frames beyond anything that gets rendered,
++    failed there, and was rejected as unreachable. Measured: 0 of 4 poses reachable even at a
++    7.1 cm base move, all failing on probe 584 alone.
++
++    Numeric offsets past the task end are clamped for the same reason.
+     """
++    hi = int(T) - 1 if task_end_idx is None else min(int(T) - 1, int(task_end_idx))
+     frames = []
+     for off in offsets_after_start:
+         if isinstance(off, str) and off.lower() == "last":
+-            frames.append(int(T) - 1)
++            frames.append(hi)
+         else:
+-            frames.append(int(start_idx) + int(off))
+-    if any(f >= T or f < 0 for f in frames):
++            frames.append(min(int(start_idx) + int(off), hi))
++    if any(f > hi or f < 0 for f in frames):
+         return None
+-    return frames
++    return sorted(set(frames))
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -298,7 +306,7 @@ class BaseDeltaIKSamplerV2:
+                   flush=True)
+             print(f"  Command: {cmd}", flush=True)
+             # Run from pipeline_scripts so `python compute_centroids.py` resolves.
+-            pipeline_dir = "/home/ec2-user/pipeline-momasplat"
++            pipeline_dir = "/data-local/arnavb21/pipeline-momasplat"
+             env = os.environ.copy()
+             env["PYTHONUNBUFFERED"] = "1"
+             result = subprocess.run(cmd, shell=True, cwd=pipeline_dir, env=env)
+@@ -442,14 +450,31 @@ class BaseDeltaIKSamplerV2:
+ 
+     def _sample_deltas(self, rng, look_at=None, yaw_clip_rad=None,
+                        cam_yaw_offset=0.0):
+-        """Draw `num_samples` deltas; if `yaw_clip_rad` is set, reject-resample
+-        those whose look-at yaw (after subtracting cam_yaw_offset) exceeds it.
++        """Draw `num_samples` deltas, rejecting those that turn the base too far.
++
++        ★ TWO BUGS FIXED HERE 2026-10-19. Both made `yaw_clip_deg` meaningless.
++          1. It passed (dx, dy) -- the DELTA -- to yaw_to_face_centroid as if it were the base
++             POSITION. `_evaluate_deltas`, which is what actually runs the reachability probe,
++             uses (anchor.x + dx, anchor.y + dy). The clip was therefore scoring a different
++             pose from the one being tested; on a demo whose anchor is ~0.8 m from the origin
++             the two bear no relation.
++          2. It clipped the ABSOLUTE heading, |yaw| <= clip. That is a bearing in the world
++             frame, not a perturbation, so whether a draw passed depended on where the object
++             happened to sit in world coordinates. With the object at bearing ~110 deg,
++             yaw_clip_deg=25 rejected 100% of draws -- the symptom recorded in VIDEO_STATE.
++             It is now the CHANGE in heading from the origin pose, which is what the name
++             means and what keeps the task inside the frame.
++          cam_yaw_offset cancels in the difference; it is kept only for call compatibility.
+         """
+         n = int(self.config["num_samples"])
+         if yaw_clip_rad is None or look_at is None:
+             return self._draw_deltas(rng, n)
+ 
+         cx, cy = float(look_at[0]), float(look_at[1])
++        _a = getattr(self, "_current_anchor_sim", None)
++        ax = float(_a["x"]) if _a else 0.0
++        ay = float(_a["y"]) if _a else 0.0
++        yaw0 = yaw_to_face_centroid(ax, ay, cx, cy)      # heading at the ORIGIN pose
+         out = []
+         max_draws = n * 50
+         draws = 0
+@@ -457,9 +482,10 @@ class BaseDeltaIKSamplerV2:
+             batch = self._draw_deltas(rng, n - len(out))
+             draws += len(batch)
+             for dx, dy in batch:
+-                yaw = yaw_to_face_centroid(dx, dy, cx, cy) - cam_yaw_offset
+-                yaw = float(np.arctan2(np.sin(yaw), np.cos(yaw)))  # wrap to [-π,π]
+-                if abs(yaw) <= yaw_clip_rad:
++                yaw = yaw_to_face_centroid(ax + dx, ay + dy, cx, cy)
++                d = yaw - yaw0
++                d = float(np.arctan2(np.sin(d), np.cos(d)))   # wrap to [-pi, pi]
++                if abs(d) <= yaw_clip_rad:
+                     out.append((float(dx), float(dy)))
+                     if len(out) >= n:
+                         break
+@@ -786,7 +812,9 @@ class BaseDeltaIKSamplerV2:
+         ss = self.start_stop[demo_name]
+         start_idx = int(ss[0]) - int(ss[2])
+         offsets = list(self.config["probe_frames_after_start"])
+-        frames = resolve_probe_frames(T, start_idx, offsets)
++        # ss = [task_start_global, task_end_global, demo_start_global, demo_end_global]
++        task_end_idx = int(ss[1]) - int(ss[2])
++        frames = resolve_probe_frames(T, start_idx, offsets, task_end_idx=task_end_idx)
+         if frames is None:
+             print(f"  [SKIP] {demo_name}: T={T} too small for offsets {offsets} "
+                   f"at start={start_idx}.", flush=True)
+diff --git a/sanity_check_generated_data.py b/sanity_check_generated_data.py
+index 222e75e..6d18089 100644
+--- a/sanity_check_generated_data.py
++++ b/sanity_check_generated_data.py
+@@ -170,9 +170,9 @@ def is_not_empty_h5(h5_file_path):
+     except:
+         return False
+ 
+-gen_root_dir = "/home/ec2-user/BEHAVIOR-1K/generated_data_jan_2/h5_saved"
+-original_h5_path = "/home/ec2-user/jan_2_generation_data/gen_input_data"
+-start_end_json = "/home/ec2-user/jan_2_generation_data/start_end_frames.json"
++gen_root_dir = "/data-local/arnavb21/BEHAVIOR-1K/generated_data_jan_2/h5_saved"
++original_h5_path = "/data-local/arnavb21/jan_2_generation_data/gen_input_data"
++start_end_json = "/data-local/arnavb21/jan_2_generation_data/start_end_frames.json"
+ start_end_json = json.load(open(start_end_json, 'r'))
+ 
+ data = glob.glob(f"{gen_root_dir}/*.h5")
+diff --git a/test_rebase_utils_viz.py b/test_rebase_utils_viz.py
+index 460c8ca..ce027b8 100644
+--- a/test_rebase_utils_viz.py
++++ b/test_rebase_utils_viz.py
+@@ -34,7 +34,7 @@ from og_rpc_client_debug_cam import set_named_joints
+ from omnigibson_local_utils import goto_pose
+ 
+ # T_BASE_CAMERA: pose of camera optical frame in base_footprint
+-# (verbatim from /home/ec2-user/action-transformation/calibration.py — the
++# (verbatim from /data-local/arnavb21/action-transformation/calibration.py — the
+ # fixed calibration used by transform_il_data_to_camera_frame.py)
+ T_BASE_CAMERA_CALIB = np.array([
+     [ 0.7271512746810913,   -0.4452795088291168,    0.5224721431732178,   0.23329009115695953],
+@@ -381,9 +381,9 @@ def main():
+     ap.add_argument("--frame_idx", type=int, default=100)
+     ap.add_argument("--seed", type=int, default=0)
+     ap.add_argument("--out_dir",
+-                    default="/home/ec2-user/3dmoma-action-generation/rebase_viz")
++                    default="/data-local/arnavb21/3dmoma-action-generation/rebase_viz")
+     ap.add_argument("--cam_offset_json",
+-                    default="/home/ec2-user/3dmoma-action-generation/cam_offset_26th_feb.json",
++                    default="/data-local/arnavb21/3dmoma-action-generation/cam_offset_26th_feb.json",
+                     help="Overrides cfg['cam_offset_json'] when set.")
+     ap.add_argument("--use_calib_cam", action="store_true",
+                     help="Use T_BASE_CAMERA from calibration.py (head-independent) "
+@@ -432,7 +432,7 @@ def main():
+         if args.demo == DEMO:  # not user-overridden
+             args.demo = stem
+         # Default outputs to a per-h5 subfolder of CWD unless user set --out_dir
+-        if args.out_dir == "/home/ec2-user/3dmoma-action-generation/rebase_viz":
++        if args.out_dir == "/data-local/arnavb21/3dmoma-action-generation/rebase_viz":
+             stem_dir = stem if stem else "perturbed"
+             pose_tag = "_".join(f"{v:g}" for v in perturbed_pose.tolist())
+             args.out_dir = os.path.join(os.getcwd(), f"viz_{stem_dir}_pose_{pose_tag}")
+diff --git a/tiago_scene_topdown.py b/tiago_scene_topdown.py
+index 3729c9e..c994c27 100644
+--- a/tiago_scene_topdown.py
++++ b/tiago_scene_topdown.py
+@@ -161,7 +161,7 @@ def _setup_robot_camera(robot_cam, robot, env):
+ def main():
+     parser = argparse.ArgumentParser()
+     parser.add_argument("--demo", type=str,
+-        default="/home/ec2-user/27th_feb_exp3_subset/demo_21.h5",
++        default="/data-local/arnavb21/27th_feb_exp3_subset/demo_21.h5",
+         help="Path to demo H5 file")
+     parser.add_argument("--frame", type=int, default=0,
+         help="Frame index to load joints from")
+diff --git a/tiago_topdown_rpc_client.py b/tiago_topdown_rpc_client.py
+index e4bc318..a3ef7d8 100644
+--- a/tiago_topdown_rpc_client.py
++++ b/tiago_topdown_rpc_client.py
+@@ -149,7 +149,7 @@ def main():
+     parser.add_argument("--connect_retry_interval", type=float, default=5.0,
+         help="Seconds between connection retries (0 = no retry)")
+     parser.add_argument("--demo",   type=str,
+-        default="/home/ec2-user/27th_feb_exp3_subset/demo_21.h5",
++        default="/data-local/arnavb21/27th_feb_exp3_subset/demo_21.h5",
+         help="Path to demo H5 file")
+     parser.add_argument("--frame",  type=int, default=0,
+         help="Frame index to load joints from")

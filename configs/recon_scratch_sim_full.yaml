@@ -1,0 +1,54 @@
+# SIM reconstruction on a throwaway 4-demo subset (2 nav + 2 manipulation), nothing pre-built.
+#
+# ★ WHY THIS EXISTS AND WHY YOU SHOULD USE IT RATHER THAN recon_sim.yaml.
+#   `recon_sim.yaml`'s input_dir is `v20_processed` -- the LIVE sim tree that every generation
+#   config consumes. Running the stages there rebuilds it in place, and `--force` deletes a
+#   stage's outputs first. `reconstruct` now refuses that by default (MOMASPLAT_ALLOW_INPLACE=1
+#   overrides), but the right way to exercise the pipeline is a scratch tree like this one.
+#
+# ★ SIM'S NAVIGATION DEMOS ARE NOT IN THE MANIPULATION CAPTURE. `newest_dataset/V20_src` holds
+#   90 manipulation demos and `v20_processed/metadata.json` labels EVERY one of them with no
+#   task_type, so the object step correctly refuses: paper 6.2.2 needs nav frames for scale.
+#   Sim's nav lives in `nav_e/` (15 clips, each nav frames then manipulation, split at
+#   man_start_index). A sim reconstruction has to stage BOTH, which is what runs/scratch_sim_full/raw
+#   does -- and its metadata.json carries BOTH schemas, because the two scripts that read it
+#   want different ones (see CLAUDE.md).
+domain: sim
+root: /data-local/arnavb21
+input_dir: ${root}/runs/scratch_sim_full/processed
+raw_h5:    ${root}/runs/scratch_sim_full/raw
+class_name: "milk bottle"
+scene:
+  colmap_dir: ${root}/runs/scratch_sim_full/processed/scene_colmap
+  out_splat:  ${root}/runs/scratch_sim_full/processed/gsplat_scene
+  # ★★★★★ TRAIN TO THE END. `opacity_reset_interval: 5000` and checkpoints are written every
+  #   5000 steps, so EVERY checkpoint up to `densify_until_iter: 35000` is captured immediately
+  #   after an opacity reset and is NEARLY TRANSPARENT -- measured on this tree, checkpoints
+  #   5000/10000/15000 all have max alpha 0.02 across 72k Gaussians and render BLACK.
+  #   Only checkpoints AFTER the last reset (>= 40000) are usable. Resuming from 15000.
+  checkpoint: ${root}/runs/scratch_sim_full/processed/gsplat_scene/checkpoint-15000
+  num_iterations: 50000
+object: {}
+
+# ★ POOL BOTH NAV CLIPS FOR THE 6.3 BRIDGE -- WITHOUT THIS THE OBJECT STEP FAILS HERE.
+#   `estimate_sim3_from_cameras.py` needs >= 4 cameras the object BA and the scene COLMAP both
+#   registered. With one clip (the default) this run submitted 13 nav frames and the object BA
+#   registered 2 of them, so the stage stopped at "Need at least 4 common camera poses. Got 2."
+#   Nav frames are exactly the ones where the bottle is small and distant, which is why the BA
+#   drops them -- the answer is to offer more of them, not to lower the bar.
+nav_all_clips: true
+
+# ★ AND OFFER demo_8's AND demo_12's OWN DRIVING APPROACH TO THE 6.3 BRIDGE. With nav_e's clips
+#   alone the fit got 7 shared cameras over a 56-frame arc and 1 of 7 RANSAC inliers, which left
+#   the object model 33.32 deg off the scene vertical (real's, from a 31/31 fit, is 6.46 deg) and
+#   capped the mask IoU at 0.544 against real's 0.846 -- the support-plane placement fixes
+#   position and scale but inherits ROTATION from 6.3. A manipulation demo's own approach is a
+#   moving camera watching a static object in the SAME episode, and the scene COLMAP registers 44
+#   frames of demo_8's. Only the pre-manipulation prefix is used.
+nav_from_man_approach: true
+
+# Sim frames are genuinely RGB.
+source_bgr: false
+
+# Same camera as configs/sim.yaml's K_ros; keep the two in step.
+intrinsics: {fx: 1554.6557812894976, fy: 1554.6557812894976, cx: 960.0, cy: 540.0, width: 1920, height: 1080}

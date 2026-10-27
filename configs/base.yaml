@@ -1,0 +1,115 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# MoMaSplat generation — SHARED defaults for BOTH sim and real.
+#
+# Nothing domain-specific lives here. sim.yaml and real.yaml supply only:
+#   * `root` and the data paths underneath it
+#   * the handful of flags that genuinely differ (see DOMAIN DIFFERENCES below)
+#
+# Verified 2026-10-18: a live sim config and a live real config have IDENTICAL
+# key sets — zero keys unique to either side. The pipeline was already one
+# pipeline; it just had no shared defaults, so every run hand-copied 90 keys.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# --- rendering -------------------------------------------------------------
+image_w: 1920
+image_h: 1080
+image_width: 1920          # legacy alias; some stages read this spelling
+image_height: 1080
+fps: 15
+delta_scale: 1.0
+obj_alpha: 1.0
+robot_alpha: 1.0
+calib_cx: 960
+calib_cy: 540
+
+# --- what to generate ------------------------------------------------------
+num_samples: 3             # 1 == ORIGIN POSE ONLY
+seed: 21
+distribution: uniform
+# Thread cap for a generation run. One lane was measured taking 27.5 of 64 cores on a shared
+# machine. Raise it if you have the box to yourself; -1 lifts the cap entirely.
+num_threads: 8
+
+uniform_range: 0.22
+base_yaw_perturb_deg: 20.0
+centroid_perturb_m: 0.05
+
+# --- sampler / rejection ---------------------------------------------------
+# yaw_clip_deg is applied to psi, which on a capture whose derived and recorded
+# anchors disagree carries that whole offset. A tight clip there silently
+# rejects 100% of draws. 180 is permissive by design; narrow it only with
+# [REJ-STATS] in front of you.
+# ★ MEASURED 2026-10-19 on sim demo_8 (anchor 0.58 m from the object).
+#   yaw_clip_deg caps how far a novel base pose may TURN from the recorded heading. It was
+#   meaningless until today: the clip was computed from (dx,dy) as if it were an absolute
+#   position, and against the absolute bearing rather than the change -- see
+#   sample_base_deltas_ik_v2._sample_deltas. That is why 25 rejected 100% and it had to be
+#   disabled at 180.
+#   Now it means what it says. Measured |dyaw| at uniform_range 0.22: median 9.7, p90 20.3.
+#   A rendered pose at 24.5 deg put the task OUT OF FRAME, so cap below that.
+#   15 deg accepts ~72% of draws at range 0.22.
+yaw_clip_deg: 15.0
+min_cam_centroid_xy: 0.0
+probe_frames_after_start: [40, 80, 110, 150, 200, last]
+proj_reject_u_range: [260, 1660]
+proj_reject_v_range: [120, 900]
+arm_reject_enable: false
+arm_reject_margin_px: 0.0
+arm_reject_use_eef_path: true
+arm_reject_links: []
+
+# --- robot / IK ------------------------------------------------------------
+render_robot: true
+ik_variant: unified
+ik_overwrite: true
+ik_single_frame: false
+ik_resolution: 1080
+head_retarget_mode: full
+use_centroids: true        # ALSO gates the centroid the IK needs — never false to "skip viz"
+recompute_centroids: true
+# ★★★★★ OFF BY DECISION (user, 2026-10-26: "no more hacks ... keep improving accuracy only").
+#   This pushes the ROBOT layer toward the camera before the per-pixel depth test, so the
+#   gripper wins the comparison against the bottle. It is a hand-tuned constant -- the per-
+#   viewpoint map it came from (0.035 / 0.060 / 0.095) is described in its own docstring as
+#   "swept by eye" -- and it cancels the object-placement residual rather than fixing it.
+#   ★ I PREVIOUSLY REPORTED THIS AS INERT. That was WRONG: I grepped the configs for the
+#     env-var spelling `ROBOT_DEPTH_OFFSET` and missed the lowercase config key, which is the
+#     exact mistake CLAUDE.md warns about ("grep for the consumer's spelling"). It was ACTIVE
+#     at 0.02 in every run of both domains, including every depth number I measured.
+#   WHAT TO EXPECT AT 0.0: the bottle will cover the near finger more often. Measured without
+#   any offset, the nearest robot surface sits +1.1 cm BEHIND the bottle's near face (range
+#   -0.6 to +2.1 cm), so the depth test straddles zero and the occlusion flips frame to frame.
+#   That is the honest state of the geometry; the fix is a more accurate object layer, not this.
+#   Set ROBOT_DEPTH_OFFSET=0.02 in the environment to restore the old behaviour for comparison.
+robot_depth_offset: 0.0
+
+# ★ LAST-RESORT head-camera offsets, used ONLY if head_fk cannot be read. They are GUESSES and
+#   were measured wrong on real by +4.2 cm forward and -11.9 cm vertically, with no lateral term
+#   at all where the truth is 10.5 cm -- an error that is exactly zero at the origin pose and
+#   grows with the yaw. `momasplat generate` derives all three from head_fk per demo and only
+#   falls back to these, loudly. They live here rather than in real.yaml because any domain may
+#   enable `metric_cam`, and reading them used to crash sim with KeyError.
+cam_height_m: 1.30
+cam_fwd_m: 0.15
+
+# --- output ----------------------------------------------------------------
+save_videos: true
+# ★ ON FOR BOTH DOMAINS, BECAUSE `momasplat verify` CANNOT WORK WITHOUT IT. verify reads the
+#   compositor's own per-frame object layer (`frames/<demo>/<pose>/<frame>_object.png`) to measure
+#   whether the rendered gripper still lands on the rendered object -- the one defect class that
+#   is exactly zero at the origin pose and grows with the viewpoint change. This used to be false
+#   in base.yaml and true only in real.yaml, so the release's advertised check ran on real and
+#   refused on sim, which is precisely the sim/real asymmetry this release exists to remove.
+#   Cost: ~380 MB per three-pose run on a 157-frame demo. Turn it off with
+#   `--set save_frames=false` once a viewpoint envelope is known good.
+save_frames: true
+save_h5: true
+overwrite_h5: false
+auto_viz_sample: false
+
+# --- environment -----------------------------------------------------------
+conda_bin: /data-local/arnavb21/miniconda3/bin/conda
+ik_conda_env: momasplat_gen
+gsplat_env: momasplat_gen
+cuda_home: /data-local/arnavb21/miniconda3/envs/momasplat_gen
+gsplat_cuda_device: '0'

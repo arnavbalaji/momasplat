@@ -1,0 +1,99 @@
+diff --git a/imitation/algo/diffusion_policy.py b/imitation/algo/diffusion_policy.py
+index e83c711..833bd6d 100644
+--- a/imitation/algo/diffusion_policy.py
++++ b/imitation/algo/diffusion_policy.py
+@@ -1,5 +1,6 @@
+ import numpy as np
+ import copy
++import os
+ import torch
+ import torch.nn as nn
+ import torch.nn.functional as F
+@@ -139,7 +140,20 @@ class DiffusionPolicy(BaseAlgo):
+ 
+         losses = AttrDict()
+         loss = F.mse_loss(pred, target, reduction='none')
+-        
++
++        # EXPERIMENT B: per-channel weighting, off unless DZ_WEIGHT is set, so the same file serves
++        # the baseline and the experiment and nothing silently changes for other runs.
++        # Actions are 7-D [base_dx, base_dy, base_dyaw, eef_dx, eef_dy, eef_dz, grip]; eef_dz is
++        # index 5 and carries only 1-4% of the positional variance, so plain MSE barely penalises
++        # it -- yet it alone decides whether the gripper-close gate fires.
++        _dzw = float(os.environ.get("DZ_WEIGHT", "0") or 0)
++        if _dzw > 0:
++            _idx = int(os.environ.get("DZ_INDEX", "5"))
++            assert loss.shape[-1] == 7, f"expected 7-D actions, got {loss.shape[-1]}"
++            _W = torch.ones(loss.shape[-1], device=loss.device, dtype=loss.dtype)
++            _W[_idx] = _dzw
++            loss = loss * _W
++
+         # loss = loss * loss_mask.type(loss.dtype)
+         loss = reduce(loss, 'b t a -> b', 'mean')
+         
+diff --git a/imitation/models/image_nets.py b/imitation/models/image_nets.py
+index 0cf0418..2154464 100644
+--- a/imitation/models/image_nets.py
++++ b/imitation/models/image_nets.py
+@@ -12,9 +12,12 @@ class ResNet18(nn.Module):
+     """
+     A ResNet18 block that can be used to process input images.
+     """
+-    def __init__(self, input_channel=3):
++    def __init__(self, input_channel=3, pretrained=False):
+         super(ResNet18, self).__init__()
+-        net = vision_models.resnet18(weights=None)
++        # ImageNet init matters on small manipulation datasets (ours is 8.5k transitions);
++        # default stays False so every existing config is unchanged.
++        net = vision_models.resnet18(
++            weights=vision_models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None)
+ 
+         if input_channel != 3:
+             net.conv1 = nn.Conv2d(input_channel, 64, kernel_size=7, stride=2, padding=3, bias=False)
+diff --git a/imitation/scripts/train.py b/imitation/scripts/train.py
+index efa3b93..c777f31 100644
+--- a/imitation/scripts/train.py
++++ b/imitation/scripts/train.py
+@@ -455,8 +455,23 @@ class Trainer:
+             self.scaler = amp.GradScaler()
+ 
+         if hasattr(torch, 'compile'):
+-            print("==> Compiling compute_loss with torch.compile...")
+-            self.model.compute_loss = torch.compile(self.model.compute_loss, mode='reduce-overhead')
++            # mode='reduce-overhead' turns on CUDA graphs, which require that no output tensor is
++            # held across iterations. bc_transformer.forward does hold one, so under torch 2.7 the
++            # second optimisation step dies with "accessing tensor output of CUDAGraphs that has
++            # been overwritten by a subsequent run". TORCHINDUCTOR_CUDAGRAPHS=0 does NOT override an
++            # explicit mode=, so the mode is selected here instead.
++            #   IMITATION_COMPILE_MODE=default (our default) -- compile, no CUDA graphs
++            #   IMITATION_COMPILE_MODE=off                   -- skip compile entirely (eager)
++            #   IMITATION_COMPILE_MODE=reduce-overhead       -- original upstream behaviour
++            _cm = os.environ.get("IMITATION_COMPILE_MODE", "default")
++            if _cm == "off":
++                print("==> torch.compile DISABLED (IMITATION_COMPILE_MODE=off)")
++            elif _cm == "default":
++                print("==> Compiling compute_loss with torch.compile (default mode)...")
++                self.model.compute_loss = torch.compile(self.model.compute_loss)
++            else:
++                print(f"==> Compiling compute_loss with torch.compile (mode={_cm})...")
++                self.model.compute_loss = torch.compile(self.model.compute_loss, mode=_cm)
+ 
+ if __name__=='__main__':
+     import argparse
+diff --git a/imitation/utils/log_utils.py b/imitation/utils/log_utils.py
+index df468f7..c37d02c 100644
+--- a/imitation/utils/log_utils.py
++++ b/imitation/utils/log_utils.py
+@@ -48,7 +48,11 @@ class WandBLogger:
+         self.log_path = path
+         print("INIT WANDB")
+         wandb.init(
+-            resume=exp_name,
++            # wandb <0.14 accepted an arbitrary string here (it named/resumed the run); wandb >=0.15
++            # validates `resume` against {'allow','must','never','auto'}. Pass the experiment name as
++            # `name` and use 'allow' so a re-launch with the same name resumes rather than erroring.
++            name=exp_name,
++            resume="allow",
+             project=project_name,
+             config=filtered_config,
+             dir=path,

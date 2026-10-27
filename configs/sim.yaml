@@ -1,0 +1,52 @@
+# SIM domain — the v20 OmniGibson bottle capture.
+domain: sim
+root: /data-local/arnavb21
+
+# --- DOMAIN DIFFERENCES (the only behavioural flags that differ from real) ---
+real_scene: false
+# The sim splat is METRIC (sim3 delta_scale = 1.0) and gravity-aligned, so the base delta can be
+# added to the camera position directly. The metric rebuild is for COLMAP-unit scenes only.
+metric_cam: false
+# ★ THIS IS NOT THE GRIPPER ANCHOR. Three different things in this project are called an
+#   "anchor" and only one of them was ever a hack:
+#     - the GRIPPER anchor  -- using the recorded gripper pose (`obs/left`) to place or carry
+#                              the object. RETIRED. Nothing in this release reads `obs/left`.
+#     - the BASE anchor     -- `obs/base[man_start_index]`, the recorded base pose that novel
+#                              base poses are sampled around. Required, and settled.
+#     - the anchor-yaw shift -- a correction inside the sampler; see docs/KNOWN_ISSUES.md.
+#   `disable_anchor_placement` toggles only the BASE one: false places the robot base at the
+#   recorded anchor, true forces it to the simulator's origin (a diagnostic). It has nothing to
+#   do with the gripper.
+disable_anchor_placement: false
+
+# --- scene ------------------------------------------------------------------
+scene_checkpoint: ${root}/nave_scene_splat/checkpoint-15000
+scene_colmap_dir: ${root}/nave_scene_colmap
+scene_images_dir: ${root}/nave_scene_colmap/images
+scene_poses:      ${root}/v20_processed/scene_poses_fk_colmap.npz
+
+# --- object -----------------------------------------------------------------
+# object_poses: the ANCHOR-FREE trajectory (no gripper term, no obs/left).
+# See DEVIATIONS.md. obj_poses_settle_yawfix.npz is the OLD anchor-era file.
+object_sources:
+  - object_ckpt:     ${root}/v20_processed/object_gsplat_results_iou_0.5_obj_0_v20c/ckpts/ckpt_bridgescale.pt
+    object_data_dir: ${root}/v15b_processed/filtered_obj_0v15c_all_0.5
+    object_poses:    ${root}/scratchpad/obj_poses_pureVGGT_depth.npz
+
+# --- source demos / frame ranges --------------------------------------------
+h5_demo_dir:       ${root}/newest_dataset/V20_src
+source_h5_dir:     ${root}/newest_dataset/V20_src
+start_stop_json:   ${root}/v20_processed/global_start_end_frames.json
+ik_start_end_json: ${root}/v20_processed/start_end_frames_maniponly.json
+intrinsics_json:   ${root}/v20_processed/intrinsics.json
+il_frames_dir:     ${root}/v20_processed/il_frames_padded
+sim3_json:         ${root}/v20_processed/sim3.json
+cam_offset_json:   ${root}/v20_processed/cam_offsets/cam_offset.json
+cam_extrinsics_json: null
+
+K_ros:
+  - [1554.6557812894976, 0.0, 960.0]
+  - [0.0, 1554.6557812894976, 540.0]
+  - [0.0, 0.0, 1.0]
+
+default_demo: demo_8
