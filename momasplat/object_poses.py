@@ -1,32 +1,24 @@
-"""Anchor-free object poses for the REAL capture, in the format generation consumes.
+"""Object poses for a demo, in the format generation consumes.
 
-This replaces the hand-fitted `real_obj_poses_demo_59_sat.npz.bak` -- the last showcase hack.
-NO gripper anchor, no hand-authored vertical correction. `obs/left` and `obs/target_object_pose`
-are not read.
+Builds the object's trajectory without a gripper anchor: neither `obs/left` nor
+`obs/target_object_pose` is read.
 
-  ROTATION  pure VGGT per registered frame, SLERPed between (paper 6.4):
+  rotation  pure VGGT per registered frame, SLERPed between (paper 6.4):
                 T_WO(l) = T_wc_scene(l) @ T_cw_vggt_aligned(l)
-            `sparse_aligned` is the object reconstruction already carried into the SCENE frame by
-            the 6.3 Sim(3), and the object gsplat is trained on exactly those cameras -- VERIFIED
-            by comparing the checkpoint's Gaussian means (median [2.118 2.732 6.447]) against
-            sparse_aligned's points (median [2.094 2.693 6.448]) and sparse_ba's ([-0.109 -0.015
-            0.416]). So the model's own frame IS the scene frame and the 6.3 placement needs no
-            separate gauge: T_WO is the identity at the frame where the two agree.
+            The object gsplat is trained on the cameras of `sparse_aligned`, which the 6.3
+            Sim(3) has already carried into the scene frame, so the model's own frame is the
+            scene frame and T_WO is the identity where the two agree.
 
-  POSITION  ray through the recorded mask centroid at depth f*H/mask_height. VGGT places object
-            motion along the viewing axis, so its translation is not usable directly (measured on
-            the sim capture: projected object size swings 1.8-2.9x where the real mask is constant
-            to 1.00-1.08x).
+  position  ray through the recorded mask centroid at depth f*H/mask_height. VGGT's own
+            translation is not usable here: it places object motion along the viewing axis.
 
-  H         the object's height in scene units, calibrated at the ONE frame where the scene COLMAP
-            and the object reconstruction share a camera -- for real demo_59 that is global 1207.
-            Taken from the 6.3-aligned object cloud's own depth, so it is the pipeline's placement,
-            not a measurement of the physical bottle and not ground truth.
+  H         the object's height in scene units, calibrated at a frame where the scene COLMAP
+            and the object reconstruction share a camera. Taken from the 6.3-aligned object
+            cloud, so it is the pipeline's own placement rather than a physical measurement.
 
-★ THE REAL CAPTURE'S BASE IS PARKED during manipulation, so the scene COLMAP registers exactly ONE
-  frame of demo_59. That is CORRECT, not a defect -- the camera really does not move -- and it is
-  why 6.3 mask-ray triangulation (which needs a moving camera) cannot be used here while the single
-  shared camera is still enough to fix the gauge.
+A parked base during manipulation leaves exactly one scene camera registered inside the demo.
+That is expected, and it is why mask-ray triangulation (which needs a moving camera) is not
+always available while the single shared camera still fixes the gauge.
 
 Output matches obj_poses_*.npz: camtoworld[i] = inv(T_WO) @ T_WC at frame_indices[i].
 """
@@ -78,27 +70,15 @@ def _interp(table, g, blend):
 
 
 def _triangulate_from_approach(cfg, demo, scene, offset, g_lo, intr):
-    """Object centre by 6.3 MASK-RAY TRIANGULATION over the demo's own driving approach.
+    """Object centre by mask-ray triangulation over the demo's driving approach (paper 6.3).
 
-    ★ THIS IS THE PLACEMENT THE PAPER DESCRIBES AND THE ONE SIM HAS ALWAYS USED, and this command
-      did not offer it. The object is static while the base drives in, so mask rays cast through
-      the approach cameras MEET at it -- 90/90 demos at 0.068 cm median residual on the live sim
-      tree. The support-plane method below is the REAL-capture WORKAROUND for a base that never
-      moves, where there is no parallax to triangulate. Running the workaround on a capture that
-      does have an approach was my mistake, and it is what made the from-scratch sim placement
-      fail: it inherits the 6.3 ROTATION, and sim's object cloud is inflated along the viewing
-      ray, so its 3D long axis is meaningless.
-    ★ CHOSEN BY THE DATA, NOT BY THE DOMAIN. A demo gets triangulation when its approach actually
-      supplies enough posed frames with a usable mask, and the support plane otherwise.
-      ★ AND I PREDICTED THE WRONG OUTCOME FOR REAL, which is worth recording. I expected real
-        demo_59 to fall back, because its base is parked -- but that is true of its MANIPULATION
-        window, not its approach, and its approach supplies **25 rays at a 0.0053-unit median
-        residual**, tighter than sim's 0.165 over 44. So real triangulates too, and it IMPROVES:
-        IoU 0.847 -> 0.850 with a tighter height (3.3950 -> 3.2099 units, 18.9 cm). Do not
-        assume "parked base" from one phase of a demo.
-      VERIFIED on the from-scratch sim tree, demo_8: 44 rays, median ray residual 0.165 units
-      (2.0 cm at 8.1 units/m), 42/44 inliers under 5 cm, and the point reprojects a median
-      49.7 px from the RECORDED mask centroid across all 44 frames -- well inside a 187 px bottle.
+    The object is static while the base drives in, so mask rays cast through the approach
+    cameras meet at it. This is the placement the paper describes; `_support_plane_placement`
+    below is the fallback for a capture whose base never moves and so offers no parallax.
+
+    Which one a demo gets is decided by its data, not by its domain: triangulation when the
+    approach supplies enough posed frames with a usable mask, the support plane otherwise. A
+    demo whose manipulation window is parked may still have a perfectly good approach.
     """
     import cv2
     fx, fy, cx, cy = intr
@@ -156,37 +136,27 @@ def _triangulate_from_approach(cfg, demo, scene, offset, g_lo, intr):
 
 
 def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
-    """Place the object per demo from the SURFACE IT STANDS ON, and rescale the model to match.
+    """Place the object per demo from the surface it stands on, and rescale the model to match.
 
-    ★ WHY NOT THE 6.3 Sim(3). The paper's 6.3 placement triangulates mask rays over the approach
-      prefix, which needs a moving camera watching a static object. The real base is PARKED
-      during manipulation, so there is no parallax and no per-demo triangulation. Using the
-      POOLED object->scene Sim(3) instead does not work: measured on 2026-10-19 it placed the
-      object 106-300 px off the recorded mask on BOTH the nav demo that dominated the fit and on
-      demo_59, consistently too far down the viewing ray. Mask IoU 0.010 -- which is why
-      compute_centroids reported "No valid pixels" and generation produced nothing.
-      ★ The 6.3 fit's own score does not reveal this: 31/31 RANSAC inliers, 0.093 m mean
-        camera-centre error. JUDGE A BRIDGE BY OBJECT PLACEMENT, NEVER BY CAMERA RESIDUAL.
+    The fallback for a capture with no usable approach parallax, where mask-ray triangulation
+    cannot run. The object stands on a surface and that surface is in the scene COLMAP, so it
+    supplies the depth the parallax cannot:
 
-    ★ WHAT THIS USES. The bottle STANDS ON the table and the table is reconstructed in the scene
-      COLMAP, so the surface supplies the depth the parallax cannot:
-        1. RANSAC a plane through scene points projecting just BELOW the object's mask;
-        2. intersect the ray through the mask's BOTTOM edge with it -> the object's base;
-        3. solve the object height so its TOP reprojects onto the mask top. (Do NOT use
-           H = mask_height * depth / f here: the head camera looks down ~40 deg, so the upright
-           axis is foreshortened and that formula under-reads.)
-        4. rescale the Gaussian model to that height -- the 6.3 Sim(3) is ~1.48x too small on
-           this capture, so without this the object renders too small AND too low;
-        5. slide it ON the plane (2 DOF) to match the silhouette. This is placement BY MASK,
-           which is what 6.3 is; the single-view + plane constraint is the degenerate form a
-           parked base forces.
-      Measured on real demo_59: IoU vs the recorded mask 0.010 -> 0.846, silhouette centre
-      240 px -> 8 px. Scaling alone gives 0.000 and placing alone 0.449; both are needed.
-      Corroboration: the corrected height makes a 0.20 m bottle imply 16.97 units/m against the
-      navigation-derived 16.00 -- two independent methods within 6%.
+      1. RANSAC a plane through scene points projecting just below the object's mask;
+      2. intersect the ray through the mask's bottom edge with it, giving the object's base;
+      3. solve the object height so its top reprojects onto the mask top. Not
+         H = mask_height * depth / f -- the head camera looks down steeply, so the upright
+         axis is foreshortened and that formula under-reads;
+      4. rescale the Gaussian model to that height. The 6.3 Sim(3) can be well off on scale,
+         and without this the object renders both too small and too low;
+      5. slide it on the plane (2 DOF) to match the silhouette.
 
-    ★ THE GAUGE MUST BE A PRE-GRASP FRAME. Once the bottle is lifted, its mask bottom is in the
-      air and the plane intersection is meaningless.
+    Step 5 is placement by mask, which is what 6.3 is; the single-view-plus-plane constraint is
+    the degenerate form a parked base forces. Scaling alone and sliding alone both score badly;
+    both are needed.
+
+    `gref` must be a pre-grasp frame. Once the object is lifted its mask bottom is in the air
+    and the plane intersection is meaningless.
 
     Nothing here reads `obs/left` or `obs/target_object_pose`, and nothing is pooled across demos.
     """
@@ -248,20 +218,10 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
         q = (w2c[:3, :3] @ (base + h * up)) + w2c[:3, 3]
         return FY * q[1] / q[2] + CY
 
-    # ★ PICK THE UP SIGN BY WHAT IT DOES IN THE IMAGE, NOT BY A DOT PRODUCT IN THE WORLD.
-    #   This was `up = UP if UP @ (C - base) > 0 else -UP` -- "the direction with a positive
-    #   component toward the camera". That is not a test of which way is up: `C - base` is
-    #   dominated by the HORIZONTAL offset from the robot to the object, so when the camera is
-    #   close and tilted steeply the vertical term does not decide the sign.
-    #   MEASURED on sim demo_8, where it chose wrong: moving along the chosen `up` took the
-    #   projected point DOWN the image by 23 px per 0.1 unit, so the bisection could never reach
-    #   the mask TOP and instead locked onto the SINGULARITY where base + h*up crosses the camera
-    #   plane -- v jumped to 1.5e7 at h = 7.44 and the sign flipped beyond it. The "solved" object
-    #   height came out 7.4408 units = 0.92 m for a 0.20 m bottle, and the placement scored
-    #   IoU 0.081. With the sign chosen below: H = 2.2056 units = 0.27 m, which is a bottle.
-    #   ★ The quantity the solve needs is "which way is up IN THIS IMAGE", so measure exactly
-    #     that. It is self-calibrating: it does not care about the config's sign convention, nor
-    #     about COLMAP's camera axis convention, both of which I reasoned about wrongly first.
+    # Pick the up sign by what it does in the image, not by a dot product in the world:
+    # `UP @ (C - base)` is dominated by the horizontal robot-to-object offset, so for a close,
+    # steeply tilted camera the vertical term does not decide the sign. Measuring the sign in
+    # the image is self-calibrating -- indifferent to the config's and COLMAP's conventions.
     up = UP if v_of(0.1, UP) < v_of(0.0, UP) else -UP
     if v_of(0.1, up) >= v_of(0.0, up):
         raise SystemExit(
@@ -269,9 +229,9 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
             "gauge frame, so the height cannot be solved. `scene_up` is probably not the scene "
             "vertical for this reconstruction.")
 
-    # ★ BRACKET BELOW THE SINGULARITY. base + h*up leaves the camera's field of view at some h;
-    #   past that the projection wraps and a bisection will happily "converge" on it. Shrink the
-    #   upper bound until the whole bracket stays in front of the camera and monotonic.
+    # base + h*up leaves the camera's field of view at some h, and past that the projection
+    # wraps -- a bisection will happily converge on it. Shrink the upper bound until the whole
+    # bracket stays in front of the camera and monotonic.
     def solve_H():
         lo, hi = 0.01, 30.0
         while hi > lo * 1.01 and not (v_of(hi, up) < v_of(lo, up)):
@@ -286,14 +246,10 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
 
     H = solve_H()
 
-    # ★ PREFER TRIANGULATION WHEN THE APPROACH SUPPLIES IT. The plane-ray intersection is the
-    #   degenerate fallback for a parked base; where the base drives in, the paper's own 6.3
-    #   triangulation gives the object's CENTRE directly from this demo's own frames and needs
-    #   neither the support plane nor the 6.3 Sim(3).
-    #   ★ H AND base ARE COUPLED, so this runs AFTER the first height solve and then re-solves:
-    #     the centre becomes a base via H/2, and H is re-derived from that base. Putting the
-    #     triangulation before the solve is what I did first, and it is an UnboundLocalError --
-    #     `H` does not exist yet. Two passes are enough; H moves very little on the second.
+    # Prefer triangulation where the approach supplies it: it gives the object's centre from
+    # this demo's own frames, needing neither the support plane nor the 6.3 Sim(3). H and base
+    # are coupled, so this has to run after the first height solve and then re-solve -- the
+    # centre becomes a base via H/2, and H is re-derived from it. Two passes suffice.
     tri = _triangulate_from_approach(cfg, demo, scene, offset, g_lo, (FX, FY, CX, CY))
     if tri is not None:
         Pt, n_rays, resid = tri
@@ -309,12 +265,9 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
         print(f"[momasplat] {demo}: no usable approach parallax, so placement falls back to the "
               "SUPPORT PLANE (correct for a parked base; see momasplat/object_poses.py)")
 
-    # ★ RESOLVE THE CHICKEN-AND-EGG. This command WRITES `<stem>_supportscale.pt` and then tells
-    #   you to point `object_ckpt` at it -- so a config written in advance (the natural thing, and
-    #   what configs/sim_scratch.yaml does) names a file that does not exist until this command
-    #   has run once. The documented order is `reconstruct` -> `object-poses` -> `generate`, and
-    #   it has to work on a tree built from scratch, so fall back to the un-suffixed checkpoint
-    #   and say so.
+    # This command writes `<stem>_supportscale.pt` and then asks you to point `object_ckpt` at
+    # it, so a config written in advance names a file that does not exist until the command has
+    # run once. Fall back to the un-suffixed checkpoint so a fresh tree works.
     src = cfg["object_sources"][0]["object_ckpt"]
     if not os.path.isfile(src) and src.endswith("_supportscale.pt"):
         raw = src[: -len("_supportscale.pt")] + ".pt"
@@ -328,41 +281,27 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
     op = torch.sigmoid(sp["opacities"]).numpy().ravel()
     core = mu[op > 0.5]
 
-    # ★★★★★ THE SCALE MUST BE SOLVED FOR THE ROTATION THAT IS ACTUALLY APPLIED, AND IT WAS NOT.
-    #   This was written as
-    #       h_model = percentile(core @ up, 99) - percentile(core @ up, 1)
-    #       scale   = H / h_model
-    #   i.e. the model's extent along the SCENE VERTICAL, computed ONCE on the UNROTATED model.
-    #   That equals the object's height only if the model's long axis already IS vertical. The
-    #   upright prior below then rotates the long axis ONTO the vertical -- so on a tilted model
-    #   the scale was chosen to make the TILTED projection equal H, and the model was then stood
-    #   upright at that inflated size, growing by 1/cos(tilt).
-    #   ★ MEASURED, AND IT IS WHY THE DEFECT SURVIVED: real's long axis is 7.30 deg off the
-    #     vertical, so h_model is within 0.6% of the long axis and the bug changes nothing there
-    #     (scale 1.399 against a correct 1.390). Sim's is 73.68 deg off, h_model under-reads by
-    #     2.541x, scale came out 14.764 instead of 5.811, and the bottle rendered 69.2 cm tall
-    #     instead of 27.2. That is the "object bloat" that looked like a 6.2 RECONSTRUCTION
-    #     problem -- it is a placement bug, and the reconstruction was never at fault.
-    #   ★ GENERAL: when a quantity is derived under one transform and consumed under another,
-    #     derive it under the one that is consumed. A single `scale` could not be right for 13
-    #     different candidate rotations.
+    # Solve the scale per candidate rotation, not once on the unrotated model. The model's
+    # extent along the scene vertical equals the object's height only if its long axis is
+    # already vertical; the upright prior below then rotates the long axis onto the vertical,
+    # so a single scale would size a tilted model by its foreshortened projection and stand it
+    # up inflated by 1/cos(tilt). Near-vertical models hide this; a 74-deg tilt inflated one
+    # bottle from 27 cm to 69 cm.
     def scale_for(R):
         """The scale that makes this rotation's model exactly H tall along the scene vertical."""
         p = (R @ core.T).T @ up
         return H / float(np.percentile(p, 99) - np.percentile(p, 1))
 
-    # ★ THE UPRIGHT PRIOR, AND WHY IT IS NEEDED HERE. This placement fixes POSITION and SCALE and
-    #   inherits ROTATION from the 6.3 Sim(3), so a capture whose 6.3 rotation is wrong cannot be
-    #   rescued by sliding the model: measured on the from-scratch sim tree, the object model sits
-    #   **70.35 deg** off the scene vertical (real's is 6.46 deg) and no position scores above
-    #   IoU 0.19. The object stands on a surface, so its long axis should be vertical -- the same
-    #   upright prior docs/DEVIATIONS.md already discloses for the object's long axis.
-    #   ★ IT IS SELECTED, NOT ASSUMED. The identity rotation is among the candidates and the
-    #     winner is whichever scores best against the RECORDED mask, so this cannot make a
-    #     capture worse and never overrides a 6.3 rotation that was already right.
-    #   ★ The rotation goes into T_WO_ref, NOT into the checkpoint: the renderer applies T_WO to
-    #     the whole splat, so the Gaussian orientations come along and no quaternion surgery (and
-    #     no convention guess) is involved.
+    # The upright prior (see docs/DEVIATIONS.md). This placement fixes position and scale but
+    # inherits rotation from the 6.3 Sim(3), so a capture whose 6.3 rotation is wrong cannot be
+    # rescued by sliding the model at any position. The object stands on a surface, so its long
+    # axis should be vertical.
+    #
+    # It is selected, not assumed: the identity rotation is among the candidates and the winner
+    # is whichever scores best against the recorded mask, so this never overrides a 6.3 rotation
+    # that was already right. The winner goes into T_WO_ref rather than the checkpoint -- the
+    # renderer applies T_WO to the whole splat, so Gaussian orientations come along and no
+    # quaternion surgery is needed.
     def _rot(axis, ang):
         a = np.asarray(axis, float); a = a / np.linalg.norm(a)
         K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
@@ -401,16 +340,10 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
 
     e1 = np.cross(nrm, up); e1 /= np.linalg.norm(e1)
     e2 = np.cross(nrm, e1); e2 /= np.linalg.norm(e2)
-    # ★ THE SLIDE BOX MUST BE IN UNITS OF THE OBJECT, NOT A HARDCODED 0.8 SCENE UNITS. Scene
-    #   units differ per reconstruction -- 16.97 per metre on the real scratch tree, ~8.1 on the
-    #   sim one -- so one constant is a different physical distance in each, and on sim the
-    #   optimum fell OUTSIDE it: the search returned b = -0.80, exactly the bound, which is the
-    #   signature of a box that is too small (IoU 0.385). ±2H is scale-free.
-    #   ★ Searching a SUPERSET cannot make the answer worse: the old optimum is still in range,
-    #     so it is returned unless something strictly better exists. Verified on real -- the
-    #     interior optimum (-0.40, -0.05) and IoU 0.846 are unchanged.
-    #   Coarse-to-fine, because a 33x33 grid over the wider box would be coarser than the old
-    #   step of 0.05 units and would lose precision where it matters.
+    # The slide box is in units of the object, not scene units: scene units differ per
+    # reconstruction, so a fixed box is a different physical distance in each and the optimum
+    # can fall outside it. Coarse-to-fine, because one grid over the wider box would be too
+    # coarse where precision matters.
     span = max(0.8, 2.0 * H)
 
     def place_with(R, n_coarse=33, refines=2):
@@ -437,18 +370,12 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
 
     # Screen all candidates on a coarse slide, then FULLY refine the best few and decide on the
     # refined score.
-    # ★ THE COARSE SCORE IS NOT THE FINAL SCORE, AND LETTING IT DECIDE PICKED THE WRONG
-    #   ORIENTATION. On real, "upright" beat "as reconstructed" 0.753 to 0.594 on the coarse
-    #   slide and then lost on the refined one, 0.844 to 0.847 -- the model was already upright
-    #   to 7.30 deg there, so the two are nearly equivalent and a cheap proxy cannot separate
-    #   them. Screen with the proxy, DECIDE with the quantity that propagates.
+    # Screen with the coarse score, but decide on the refined one: for a model that is already
+    # near-vertical the candidates are nearly equivalent and the cheap proxy ranks them wrongly.
     screen = sorted(((place_with(R, n_coarse=17, refines=0)[0], name, R) for name, R in R_cands),
                     key=lambda t: -t[0])
-    # ★ THE INCUMBENT IS ALWAYS REFINED, never screened out. Without this the identity rotation
-    #   lost real's slot to three upright variants that scored better on the COARSE slide and
-    #   worse on the refined one -- 0.844 against identity's 0.847 -- so a change advertised as
-    #   "cannot make it worse" quietly did. Keeping the as-reconstructed candidate in the final
-    #   comparison makes that guarantee true rather than merely intended.
+    # The as-reconstructed rotation is always refined, never screened out, so the upright prior
+    # genuinely cannot make a placement worse.
     finals, chosen = [], []
     for _, name, R in screen:
         if name == "as reconstructed" or len(chosen) < 2:
@@ -468,20 +395,13 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
     # buried in a checkpoint. Each candidate carries its OWN scale now, so this is the winner's.
     print(f"[momasplat] {demo}: model scale {scale:.4f} -> object height {H:.4f} scene units "
           f"along the scene vertical")
-    # ★ SNAPSHOT THE COARSE OPTIMUM BEFORE REFINING. Written as
-    #       for a in linspace(ba - step, ba + step, 17):
-    #           for b in linspace(bb - step, bb + step, 17):
-    #   the inner range is rebuilt each outer pass from `bb` -- which the loop body REASSIGNS --
-    #   so the window re-centres on every new best and CRAWLS. Measured: it walked to -6.62 in a
-    #   +/-4.41 box, i.e. ~8 steps outside the region it was supposed to search, and because the
-    #   bound test compared against `span` it never fired. A loop must not read its own bounds
-    #   from a variable it mutates.
+    # Snapshot the coarse optimum before refining. Building the inner range from `bb`, which
+    # the loop body reassigns, re-centres the window on every new best and lets it crawl well
+    # outside the box it is supposed to search.
     step = 2.0 * span / 32.0
-    # ★ THE BOUND TEST HAS TO ALLOW FOR THE REFINEMENT STEP. The refine pass searches
-    #   ba +/- step around the coarse optimum, so a coarse optimum sitting ON the edge comes back
-    #   at up to span + step and an exact `abs(bb) == span` comparison NEVER FIRES. I hit exactly
-    #   that: a slide of -6.62 printed with no warning. A check that cannot fire is the failure
-    #   mode this project keeps meeting -- compare against the edge of the COARSE grid instead.
+    # Compare against the edge of the coarse grid, not `span`: the refine pass searches
+    # ba +/- step, so an optimum on the edge returns up to span + step and an exact equality
+    # test would never fire.
     edge = span - 1.5 * step
     if abs(ba) > edge or abs(bb) > edge:
         print(f"[momasplat] WARNING: the placement slide ran to the edge of its search box "
@@ -496,14 +416,9 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
         print(f"[momasplat] WARNING: IoU {bi:.3f} is too low to trust. LOOK at the overlay "
               "before generating -- a bad placement produces no h5 at all, silently.")
 
-    # ★ WRITE THE OVERLAY THIS COMMAND TELLS YOU TO LOOK AT. It said "LOOK at the overlay" and
-    #   then produced no overlay -- the same referenced-but-never-created shape as
-    #   `per_object_wave`, the five undeclared plot_sparse_model options and the rest. An IoU is
-    #   a scalar; it cannot distinguish "slightly too low" from "right size, wrong place", and
-    #   this project's two standing rules are LOOK AT THE OUTPUT and verify against the RECORDED
-    #   mask, neither of which a number supports on its own.
-    #   ★ OUTLINE ONLY, never filled: a filled overlay hides exactly the thing it is drawn to
-    #     show. Recorded mask in one colour, the placed model's silhouette in another.
+    # An IoU cannot distinguish "slightly too small" from "right size, wrong place", so write
+    # the overlay too: recorded mask in green, placed model in red. Outlines only -- a filled
+    # overlay hides the thing it is drawn to show.
     try:
         P_fin = (R_obj @ (core * scale).T).T + shift
         q = (w2c[:3, :3] @ P_fin.T).T + w2c[:3, 3]
@@ -533,14 +448,10 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
     except Exception as e:                       # an overlay must never fail the placement
         print(f"[momasplat] {demo}: could not write the placement overlay ({e})")
 
-    # ★ THE COMMAND HAS TO BE IDEMPOTENT. Once you have pointed the config at the rescaled
-    #   checkpoint -- which is what the line below tells you to do -- running this again used to
-    #   append the suffix a SECOND time, so it wrote
-    #   `ckpt_..._supportscale_supportscale.pt`, measured a scale of 1.0000 (correctly: the input
-    #   was already scaled), and left the config pointing at the previous file. Re-run it a few
-    #   times and you have a chain of near-identical multi-hundred-MB checkpoints and no way to
-    #   tell which one the config means. Strip the suffix before adding it, and when the model
-    #   needs no rescaling say so instead of writing a copy.
+    # Idempotent: strip the suffix before adding it, so re-running against the rescaled
+    # checkpoint the line below asks you to configure does not produce a chain of
+    # `..._supportscale_supportscale.pt` copies. When no rescaling is needed, say so rather
+    # than writing a several-hundred-MB duplicate.
     stem = os.path.splitext(src)[0]
     if stem.endswith("_supportscale"):
         stem = stem[: -len("_supportscale")]
@@ -610,14 +521,11 @@ def build(cfg: dict, demo: str, out: str | None = None) -> str:
         ys, xs = np.where(m > 127)
         return float(xs.mean()), float(ys.mean()), float(ys.max() - ys.min())
 
-    # ★ THE GAUGE MUST BE PRE-GRASP. The placement comes from the surface the object STANDS ON,
-    #   so once it has been lifted the mask's bottom edge is in mid-air and the plane
-    #   intersection is meaningless. Take the latest scene-registered frame at or before the
-    #   start of manipulation that still has a usable mask.
-    #   ★ It does NOT need to be a scene<->object shared camera any more. It did when the
-    #     placement came from the pooled 6.3 Sim(3); that placement is not used (see
-    #     _support_plane_placement), and on a parked-base demo the only shared frame is at the
-    #     END of the task, which is exactly the wrong frame for this.
+    # The gauge must be pre-grasp: the placement comes from the surface the object stands on,
+    # so once it is lifted the mask's bottom edge is in mid-air. Take the latest
+    # scene-registered frame at or before the start of manipulation with a usable mask. It need
+    # not be a scene/object shared camera -- on a parked-base demo the only shared frame is at
+    # the end of the task, which is the wrong frame for this.
     gref = None
     for g in reversed([g for g in sorted(S) if g <= g_lo]):
         if mask_at(g) is not None:
@@ -673,15 +581,13 @@ def build(cfg: dict, demo: str, out: str | None = None) -> str:
         T[:3, 3] = _interp(pos, g, lambda a, b, u: (1 - u) * a + u * b)
         return T
 
-    # ★ 6.4: T_WO(t) = Delta_W(t) @ T_WO(ref), with T_WO(ref) the IDENTITY because the object
-    #   Gaussian model is trained on sparse_aligned -- i.e. it already sits at its 6.3 placement
-    #   in the scene frame. Composing a DELTA keeps the model's own origin; writing an absolute
-    #   pose instead puts the origin at the point cloud's centroid, which gives zero mask overlap,
-    #   skips the IK and silently writes no h5.
+    # Paper 6.4: T_WO(t) = Delta_W(t) @ T_WO(ref). T_WO(ref) is the identity because the object
+    # model is trained on sparse_aligned and so already sits at its 6.3 placement in the scene
+    # frame. Compose a delta to keep the model's own origin -- an absolute pose puts the origin
+    # at the point cloud's centroid, which gives zero mask overlap and silently writes no h5.
     T_WO_ref = np.eye(4)
-    # ★ A RIGID transform, not just a translation: `R` is the orientation the placement selected
-    #   against the recorded mask (identity unless standing the object upright scored better).
-    #   It composes through `T_mine(g) @ T_ref_inv @ T_WO_ref` exactly as a translation did.
+    # Rigid, not just a translation: `R` is the orientation the placement selected against the
+    # recorded mask, identity unless standing the object upright scored better.
     T_WO_ref[:3, :3] = place["R"]
     T_WO_ref[:3, 3] = place["shift"]      # places the SCALED, ORIENTED model on the support plane
     T_ref_inv = np.linalg.inv(T_mine(gref))
@@ -690,15 +596,9 @@ def build(cfg: dict, demo: str, out: str | None = None) -> str:
         frames.append(g)
         mats.append(np.linalg.inv(T_mine(g) @ T_ref_inv @ T_WO_ref) @ S.get(g, C2W))
 
-    # ★ THE DOMAIN IS IN THE FILENAME ON PURPOSE. Sim and real share demo names -- `demo_8`
-    #   and `demo_59` exist in both captures with different lengths and a differently
-    #   coloured bottle -- and a name collision here would feed one capture's object
-    #   trajectory to the other silently. The same hazard once had an episode-QC check
-    #   delete an entire correct real run by comparing it to the sim demo of that name.
-    #   ★★ AND THE VARIANT TOO, for the same reason one level down: `--variant sim_scratch`
-    #      and `--variant sim_scratch_full` are two different reconstructions of the SAME domain
-    #      and demo. Without it the second run overwrites the first's trajectory with no warning,
-    #      which is what happened on 2026-10-26.
+    # The domain and variant are in the filename deliberately. Sim and real share demo names,
+    # and two variants are two reconstructions of the same domain and demo, so without both
+    # tags one run silently overwrites another's trajectory.
     _var = cfg.get("variant")
     _tag = cfg['domain'] if not _var else (
         _var if _var.startswith(cfg['domain'] + "_") else f"{cfg['domain']}_{_var}")

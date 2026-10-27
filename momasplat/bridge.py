@@ -1,93 +1,39 @@
-"""Derive the odometry -> scene-COLMAP Sim(3) for one demo.
+"""Fit the odometry-to-scene Sim(3) for one demo.
 
-    bin/momasplat bridge --domain real --demo demo_59
+This pipeline has two Sim(3) transforms and they are easy to confuse:
 
-★ THERE ARE TWO DIFFERENT Sim(3)s IN THIS PIPELINE AND THEY ARE EASY TO CONFUSE.
+  1. object -> scene, produced by `estimate_sim3_from_cameras.py` during
+     `reconstruct --step object`, from cameras the object VGGT run and the scene COLMAP run
+     have in common. This is the paper's 6.3 bridge.
 
-  1. OBJECT -> SCENE. Produced by `estimate_sim3_from_cameras.py` during
-     `reconstruct --step object`, by matching cameras the object VGGT run and the scene COLMAP
-     run have in common. This is the paper's 6.3 bridge. It is built and it works.
-
-  2. ODOMETRY -> SCENE  (`sim3_json` in the domain config; the file with `R_SIM_TO_COLMAP`).
-     This maps the ROBOT's own frame to the scene. `compute_centroids.py` uses its inverse to
+  2. odometry -> scene, the `sim3_json` key in a domain config -- the file holding
+     `R_SIM_TO_COLMAP`. It maps the robot's own frame to the scene so `compute_centroids` can
      put the detected object centroid into the frame the sampler and the IK work in.
-     ★ NO STAGE OF THE PIPELINE EVER PRODUCED THIS ONE. On the real capture it was a file
-     hand-made in September, fitted on demo_20 and then used for demo_59 even though its own
-     provenance says it must be per demo ("odometry resets each episode"). The result: the
-     object centroid landed 5.19 m from where the object physically is, every candidate base
-     pose was aimed ~112 deg away from the object, the reachability probe correctly rejected
-     all of them, and no real novel viewpoint could be generated.
 
-This module builds (2) from quantities that are already recorded, with no VGGT and nothing
-hand-tuned:
+This module builds (2), which no reconstruction stage produces. Without it the object centroid
+can land metres from the object, aiming every candidate base pose away from it so that the
+reachability probe correctly rejects them all.
 
-    T_odom_cam  = T_odom_base(obs/base[k]) @ head_fk.t_base_xtion_optical(head_1, head_2, torso)
-    T_colmap_cam = the scene COLMAP camera pose for a frame of THIS demo
-    scale        = scene COLMAP units per metre
+The fit uses one registered scene camera plus head-FK proprioception, per demo. Do not replace
+it with a Umeyama fit over a navigation demo's camera centres: a drive is nearly a straight
+line, so rotation about the drive axis is unconstrained, and a held-out clip driving down the
+same corridor cannot detect the error. Two such fits on the same scene differed by 155 degrees
+of rotation while each reproduced the other's cameras to under 10 cm. One camera's full pose
+determines the rotation exactly; a hundred centres do not.
 
-Composing p_colmap = T_colmap_cam @ (scale * inv(T_odom_cam) @ p_odom) gives
+`--offset` must be supplied: it is the LOCAL = GLOBAL - offset mapping for this demo. The scene
+COLMAP and the scene-pose npz index frames globally, by position in the merged video, while
+`obs/base` and the per-demo PNGs index locally. No rule derives it reliably on this capture --
+find it by matching `rendered_robot/<demo>/<pose>/` filenames against the npz's `frame_indices`.
+A wrong offset is silent.
 
-    R_SIM_TO_COLMAP = R_A @ R_B
-    T_SIM_TO_COLMAP = scale * R_A @ t_B + t_A          with A = T_colmap_cam, B = inv(T_odom_cam)
-    delta_scale     = scale
+Sim needs this command too whenever its scene is reconstructed with COLMAP. The live sim tree
+gets away with an identity transform only because its scene poses are FK cameras already in the
+simulator's metric world frame; that is a property of those artefacts, not of the domain.
 
-One registered camera is enough, because the rotation and translation are fully determined by a
-single pose; only the SCALE needs more, and that comes from a navigation demo (below).
-
-★ THE ONE THING YOU MUST SUPPLY: --offset, the LOCAL = GLOBAL - offset mapping for this demo.
-  The scene COLMAP and the scene-pose npz index frames GLOBALLY (position in the merged video);
-  `obs/base` and the per-demo PNGs index LOCALLY. There is no reliable way to derive the offset
-  automatically on this capture, and three plausible rules were tried and REJECTED by measurement
-  on 2026-10-19:
-      demo_start - man_start_index      works for demo_59 (22821) and nowhere else; the JSON's
-                                        field order is not even consistent between demos
-      cumulative extracted frames       predicts 20123 for demo_59, true value 22821; the total
-                                        extracted (37135) does not match the largest global
-                                        index (42558), so globals are not a dense concatenation
-      content hash of the merged frame  the merged frames are re-encoded through mp4, so they
-                                        are not bit-identical to the per-demo PNGs
-  To find it for a demo you have already generated, compare the `rendered_robot/<demo>/<pose>/`
-  filenames (LOCAL) against the scene-pose npz's `frame_indices` (GLOBAL) -- that is how 22821
-  was established for real demo_59. GETTING THIS WRONG IS SILENT: an offset that lands before
-  the grasp made the result look twice as bad as it is.
-
-★ SIM DOES NOT NEED THIS COMMAND -- **ONLY BECAUSE OF HOW THE LIVE SIM TREE WAS BUILT.**
-  `configs/sim.yaml` points at `v20_processed/sim3.json`, the IDENTITY with delta_scale 1.0, and
-  that is correct there: those scene poses are FK cameras already expressed in the simulator's
-  own metric world frame, so odometry and scene ARE the same frame. The bridge then looked like a
-  real-capture problem, which is part of why it went missing for so long: every sim run exercised
-  a code path where it could not be wrong.
-  ★★ CORRECTED 2026-10-21 BY RECONSTRUCTING SIM FROM SCRATCH. A from-scratch run poses the scene
-    with COLMAP, so the scene frame is arbitrary in gauge AND scale -- exactly like the real one --
-    and sim needs this bridge too. `configs/sim_scratch.yaml` therefore sets metric_cam: true and
-    names a sim3 built by this command. The identity was a property of the ARTEFACTS, not of the
-    domain. Do not read "sim is metric" as a fact about sim.
-
-★★★★★ DO NOT "IMPROVE" THIS BY FITTING THE Sim(3) OVER A NAVIGATION DEMO'S CAMERA CENTRES.
-  It is the obvious upgrade -- one registered camera versus a hundred -- and it is WRONG, measured
-  2026-10-21 on the from-scratch sim reconstruction:
-      Umeyama over demo_200's 118 registered nav cameras   scale 8.078 u/m, residual 7.3 cm
-      Umeyama over demo_201's 132 registered nav cameras   scale 7.775 u/m, residual 7.3 cm
-      the two fits differ by a 154.67 deg ROTATION and 2.58 m of translation
-      ...and EACH ONE reproduces the OTHER demo's cameras to 8.4-9.8 cm
-  A drive is nearly a straight line, so the camera centres are near-collinear (singular values
-  36.05 / 5.86 / 1.48) and rotation about the drive axis is unconstrained. This file's own rule
-  predicted all of it, including that "a held-out test does NOT catch it because the held-out
-  cameras lie on the same line" -- the second nav clip drives down the same corridor.
-  ★ Constraining the rotation with the cameras' ORIENTATIONS does not rescue it either: a
-    two-sided fit (R_A and a constant camera-axis correction, which comes out at 87.09 deg,
-    i.e. an optical-vs-ROS axis permutation) only brings the per-frame rotation residual from
-    24.1 deg to 14.1 deg. ONE camera's full pose determines the rotation exactly; a hundred
-    centres do not. That is why this module takes a single registered camera and gets the scale
-    separately, and it is the right design.
-
-★ CAVEAT, STATED UP FRONT: the scene scale is not a single number on the REAL capture. Measured
-  from two nav demos of the same scene it is 8.67 and 11.31 units/m -- a 30% disagreement.
-  Everything this module produces on real inherits that uncertainty. See docs/KNOWN_ISSUES.md.
-  ★ AND IT IS THE CAPTURE, NOT THE METHOD. The same measurement on the from-scratch SIM
-    reconstruction gives 8.08 and 7.78 units/m from its two nav clips -- a 3.7% disagreement, on
-    data where the robot's own camera position is recorded and agrees with head_fk to 3.2 cm. So
-    quote a range on real because that capture earns one, not because the estimator is weak.
+The scene scale is not a single number on every capture -- two navigation demos of the same real
+scene gave 8.67 and 11.31 units/m. Everything produced here inherits that uncertainty; see
+docs/KNOWN_ISSUES.md.
 """
 from __future__ import annotations
 import json

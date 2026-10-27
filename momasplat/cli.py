@@ -11,8 +11,8 @@ from __future__ import annotations
 import argparse, json, os, subprocess, sys, glob
 from . import config, reconstruct as _recon, video as _video, bridge as _bridge, verify as _verify
 
-# ★ Resolve through third_party/ rather than hardcoding one person's home, so the repo works
-#   on a machine that is not this one. HERE is this checkout's root.
+# Resolve through third_party/ rather than hardcoding a home directory, so the repo works on
+# a machine that is not this one. HERE is this checkout's root.
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PIPELINE = os.path.join(_HERE, "third_party", "pipeline-momasplat",
                         "render_cam_delta_nvs.py")
@@ -22,13 +22,10 @@ def _gen(args):
     ov = {}
     if args.demo:    ov["demo_names"] = [args.demo]
     if args.samples: ov["num_samples"] = args.samples
-    # ★ --gpu MUST ALSO SET CUDA_VISIBLE_DEVICES (fixed 2026-10-19). It used to set only
-    #   `gsplat_cuda_device`, which the splat renderer honours -- but Isaac/OmniGibson
-    #   enumerates CUDA itself and ignores that key. MEASURED on a shared box: a run launched
-    #   with `--gpu 3` put 21.4 GB on GPU 0 and a 134 MiB context on ALL EIGHT cards, including
-    #   three belonging to another user. `--gpu` has to mean "only this card".
-    #   With CUDA_VISIBLE_DEVICES=N the process sees that card AS cuda:0, so gsplat_cuda_device
-    #   becomes "0" -- setting it to N here would point at a device that no longer exists.
+    # --gpu has to set CUDA_VISIBLE_DEVICES, not just `gsplat_cuda_device`: the splat renderer
+    # honours that key but Isaac/OmniGibson enumerates CUDA itself and ignores it, so a run
+    # asking for one card would take memory on all of them. Under CUDA_VISIBLE_DEVICES the
+    # chosen card is cuda:0, so gsplat_cuda_device becomes "0" rather than N.
     if args.gpu:
         ov["gsplat_cuda_device"] = "0"
     if args.set:
@@ -37,13 +34,11 @@ def _gen(args):
             ov[k] = yaml_val(v)
     cfg = config.load(args.domain, ov, run_name=args.run, variant=args.variant)
 
-    # ★ AND PRE-FLIGHT THE INPUT PATHS. Every missing input in this pipeline has surfaced several
-    #   layers from its cause -- a missing COLMAP model as "Missing sparse/cameras.bin" from the
-    #   splat trainer, a missing intrinsics.json only after the object stage had already run.
-    #   Checking them all up front costs milliseconds and names the actual file.
-#   ★ THIS MUST RUN BEFORE THE COVERAGE CHECK BELOW. `_uncovered` opens the object-pose npz,
-#     so against a tree that is not finished yet it reported a single "missing input" line
-#     and the full list never printed -- you fixed one path, re-ran, and met the next.
+    # Pre-flight the input paths. A missing input in this pipeline tends to surface several
+    # layers from its cause, so check them up front and name the actual file.
+    #
+    # This must run before the coverage check below: `_uncovered` opens the object-pose npz,
+    # so on an unfinished tree it raises and only one missing path gets reported at a time.
     missing = _missing_inputs(cfg)
     if missing:
         print("[momasplat] ERROR: these inputs do not exist:")
@@ -53,26 +48,18 @@ def _gen(args):
               "`ls` its directory and point `scene_checkpoint` at the newest)")
         return 2
 
-    # ★ PRE-FLIGHT. The object-pose npz covers only the demos VGGT actually registered -- 24 of 90
-    #   on the sim capture. Asking for an uncovered demo makes the pipeline print one quiet
-    #   "no object pose registration" line and exit 0, having produced nothing. Fail loudly instead.
+    # The object-pose npz covers only the demos VGGT actually registered. Asking for an
+    # uncovered demo otherwise prints one quiet line and exits 0 having produced nothing.
     bad = _uncovered(cfg)
     if bad:
         print(f"[momasplat] ERROR: {bad}")
         return 2
 
-    # ★ THE BRIDGE FILE IS THE AUTHORITY ON delta_scale, NOT THE CONFIG. `momasplat bridge`
-    #   measures it and writes it into the sim3 json; base.yaml carries 1.0, which is correct
-    #   only for a scene whose poses are already metric (the live sim tree). When the two
-    #   disagree the config silently wins in some consumers and loses in others:
-    #   MEASURED on the from-scratch sim run 2026-10-21 -- compute_centroids used the FITTED 8.1
-    #   and placed the centroid 0.29 m from the bottle, while `colmap_c2w_to_sim_anchor` used the
-    #   config's 1.0 and put the base anchor at (7.341, 5.955) where the robot's camera actually
-    #   is (0.931, 0.749). Divide that anchor by 8.1 and it lands within 2.6 cm. The anchor was
-    #   therefore ~8 m from the centroid, every candidate pose faced the wrong way, and all 40
-    #   draws were rejected by the yaw clip -- with no error anywhere.
-    #   One override here is worth more than a guard in each consumer, because the next consumer
-    #   will not have one either.
+    # The bridge file is the authority on delta_scale, not the config: `momasplat bridge`
+    # measures it, while base.yaml carries 1.0, which is right only for a scene whose poses
+    # are already metric. When the two disagree the config wins in some consumers and loses in
+    # others, which puts the base anchor and the object centroid metres apart and silently
+    # fails every pose. One override here beats a guard in each consumer.
     _s3 = cfg.get("sim3_json")
     if _s3 and os.path.isfile(str(_s3)):
         try:
@@ -92,10 +79,9 @@ def _gen(args):
     print(f"[momasplat] resolved config -> {path}")
     print(f"[momasplat] outputs         -> {cfg['out_dir']}")
     env = dict(os.environ)
-    # ★ episode_qc.py defaults MOMASPLAT_TRIM_JSON to a HARDCODED SIM path and uses it to decide
-    #   whether a finished episode is long enough. On real that compares against a demo of the
-    #   same NAME in a different dataset (real demo_59 is 157 rows, sim demo_59 is 299) and
-    #   DELETES every correct episode. Point it at this domain's own trim json.
+    # episode_qc.py otherwise defaults this to a hardcoded sim path and uses it to decide
+    # whether a finished episode is long enough. Sim and real share demo names with different
+    # lengths, so on real that deletes every correct episode.
     if cfg.get("head2_calib_deg"):
         env["HEAD2_CALIB_DEG"] = str(cfg["head2_calib_deg"])
         print(f"[momasplat] head-tilt calibration {cfg['head2_calib_deg']:+.2f} deg "
@@ -108,35 +94,28 @@ def _gen(args):
     if args.gpu:
         env["CUDA_VISIBLE_DEVICES"] = str(args.gpu)
         print(f"[momasplat] CUDA_VISIBLE_DEVICES={args.gpu} (the run sees it as cuda:0)")
-    # ★ BE A GOOD CITIZEN ON A SHARED MACHINE. MEASURED 2026-10-19: one generation lane took
-    #   27.5 of 64 cores (Isaac/OmniGibson physics plus BLAS), on a box with another user on it.
-    #   `nice` alone does not help -- it reorders access, it does not stop you taking the cores.
-    #   MOMASPLAT_NUM_THREADS=-1 restores the unlimited behaviour.
+    # One generation lane will otherwise take ~28 of 64 cores between Isaac physics and BLAS,
+    # which is antisocial on a shared machine. `nice` does not help: it reorders access, it
+    # does not stop you taking the cores. MOMASPLAT_NUM_THREADS=-1 lifts the cap.
     _nt = os.environ.get("MOMASPLAT_NUM_THREADS", str(cfg.get("num_threads", 8)))
     if _nt != "-1":
         for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                    "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
             env[_v] = _nt
         print(f"[momasplat] thread cap {_nt} (MOMASPLAT_NUM_THREADS=-1 to lift)")
-    # ★ NOT a global switch. The metric rebuild exists for COLMAP-unit, non-gravity-aligned scenes.
-    #   Forcing it on sim applies the REAL scene's units and up-axis to a metric, Z-up scene and
-    #   sends the novel cameras into unrendered space — measured: black frames and a camera that
-    #   swung to a different part of the room. Driven by the domain config.
+    # Not a global switch. The metric rebuild is for COLMAP-unit, non-gravity-aligned scenes;
+    # forcing it on an already-metric Z-up scene sends the novel cameras into unrendered
+    # space. Driven by the domain config.
     if cfg.get("metric_cam"):
         env["REAL_METRIC_CAM"] = "1"
         env["SCENE_UNITS_PER_METRE"] = str(cfg["scene_units_per_metre"])
         env["SCENE_UP"] = ",".join(str(x) for x in cfg["scene_up"])
-        # ★ DERIVE THE CAMERA OFFSET FROM head_fk RATHER THAN THE CONFIG'S GUESSES.
-        #   `_metric_novel_pose` rotates the camera about the BASE, reconstructing the base by
-        #   subtracting this offset -- so the error is zero at dyaw=0 and grows with the yaw.
-        #   On real demo_59 the guesses were off by +4.2 cm forward and -11.9 cm vertically, and
-        #   the 10.5 cm LATERAL offset had no term at all. head_fk gives all three exactly.
-        # ★ THE FALLBACK KEYS ARE OPTIONAL, and assuming they exist crashed the metric camera on
-        #   any domain but real. `cam_fwd_m` / `cam_height_m` lived only in real.yaml, so the
-        #   moment a sim config set `metric_cam: true` this raised KeyError: 'cam_fwd_m' -- in
-        #   the SUCCESS branch, merely to print what the guesses had been. They are now in
-        #   base.yaml and read with .get() regardless, because a derived value must not depend on
-        #   the existence of the guess it replaces.
+        # Derive the camera offset from head_fk rather than the config's guesses.
+        # `_metric_novel_pose` rotates the camera about the base, reconstructing the base by
+        # subtracting this offset, so an error here is zero at dyaw=0 and grows with the yaw.
+        #
+        # The fallback keys are read with .get() and must stay optional: a derived value must
+        # not depend on the existence of the guess it replaces.
         off = _cam_offset_from_fk(cfg)
         guess = (cfg.get("cam_fwd_m"), cfg.get("cam_height_m"))
         if off:
@@ -248,8 +227,8 @@ def _runs_dir():
 
 
 def _status(args):
-    # ★ A RECONSTRUCTION IS WHERE THE HOURS GO, so `status` covers it too. --recon takes a
-    #   reconstruction config name (sim | real | scratch_sim | scratch_real), not a run name.
+    # `--recon` takes a reconstruction config name (sim | real | scratch_sim | scratch_real),
+    # not a run name.
     if getattr(args, "recon", None):
         from .progress import render_recon, summarise_recon
         cfg = _recon.load(args.recon)
@@ -284,9 +263,9 @@ def _status(args):
         print(f"  [{mark}] sampler    {tot} drawn, {rea} reachable")
         if rea == 0 and tot:
             print("       -> none reachable: the arm cannot reach from those base poses.")
-            # ★ Check the centroid BEFORE blaming the envelope. Base poses are chosen to face
-            #   the object, so a misplaced centroid turns the robot away from it and every
-            #   probe fails -- which looks exactly like too wide an envelope.
+            # Check the centroid before blaming the envelope: base poses are chosen to face the
+            # object, so a misplaced centroid fails every probe and looks like too wide a
+            # sampling envelope.
             _cen = st.get("centroid") or {}
             _bad = {k: v for k, v in _cen.items()
                     if isinstance(v, dict) and v.get("implausible")}
@@ -325,8 +304,8 @@ def _status(args):
 def _demos(args):
     """List the demos that actually have object poses — the only ones that can be generated."""
     import numpy as np
-    # ★ --variant here too. A variant points at a DIFFERENT object-pose file, so without it this
-    #   lists the demos of the shipped artefacts and not of the run you are about to make.
+    # A variant points at a different object-pose file, so without it this lists the demos of
+    # the shipped artefacts rather than of the run you are about to make.
     _v = getattr(args, "variant", None)
     cfg = config.load(args.domain, variant=_v)
     posefile = cfg["object_sources"][0]["object_poses"]
@@ -356,8 +335,8 @@ def _demos(args):
 
 
 def _show(args):
-    # ★ `show` MUST honour --variant. It is the one command whose whole job is to tell you what
-    #   a run will actually read, and a variant is precisely the layer you cannot see otherwise.
+    # `show` must honour --variant: its whole job is to report what a run will read, and the
+    # variant is the layer you cannot otherwise see.
     import yaml
     print(yaml.safe_dump(config.load(args.domain, variant=getattr(args, "variant", None)),
                          sort_keys=True))
@@ -406,15 +385,10 @@ def _bridge_cmd(args):
     s3 = _bridge.build(c2w[k], base, float(hj[0]), float(hj[1]), torso, scale,
                        t_base_xtion_optical)
 
-    # ★ THE VARIANT BELONGS IN THE FILENAME. A variant is the same domain against a DIFFERENT
-    #   scene reconstruction, so its bridge is a different transform; naming both
-    #   `sim3_<domain>_<demo>.json` makes the second run overwrite the first, and the variant
-    #   config then reads a Sim(3) fitted against another scene -- the exact failure that put the
-    #   real object centroid 5.19 m from the bottle (a Sim(3) fitted on demo_20 used for
-    #   demo_59). Sim and real also share demo names, so the domain alone is not enough.
-    #   The variant is usually named `<domain>_something`, so strip a redundant domain prefix
-    #   rather than writing `sim3_sim_sim_scratch_...`; the tag still identifies the domain
-    #   either way, which matters because sim and real share demo names.
+    # The variant belongs in the filename: it is the same domain against a different scene
+    # reconstruction, so its bridge is a different transform and a shared name would have the
+    # second run overwrite the first. Sim and real also share demo names, so the domain alone
+    # is not enough. Strip a redundant domain prefix rather than writing `sim3_sim_sim_...`.
     _v = getattr(args, "variant", None)
     _tag = args.domain if not _v else (_v if _v.startswith(args.domain + "_")
                                        else f"{args.domain}_{_v}")
@@ -427,15 +401,13 @@ def _bridge_cmd(args):
           f"{args.variant if getattr(args, 'variant', None) else args.domain}.yaml at it.")
 
     # ---- CHECK: back-project the object into the robot's frame and see whether it lands in the
-    # hand. ★ PREFER THE 6.3-ALIGNED OBJECT CLOUD over a run's centroids.json. centroids.json is
-    # written by a PREVIOUS generation run, so with --variant (or any changed scene) it can hold a
-    # centroid from a DIFFERENT scene reconstruction -- which silently turns this check into
-    # nonsense. That happened on 2026-10-19: a stale live-tree centroid scored a correct
-    # from-scratch bridge as "TOO FAR". Always print where the number came from.
-    # ★ PREFER THE OBJECT-POSE FILE THE RUN WILL ACTUALLY USE. It encodes the placement that
-    #   generation applies, so the check tests the real thing. The 6.3-aligned cloud is only a
-    #   fallback and on this capture its placement is itself 100-300 px off (KNOWN_ISSUES), so a
-    #   check built on it can score a correct bridge as wrong -- which it did on 2026-10-19.
+    # hand. Prefer the object-pose file the run will actually use: it encodes the placement
+    # generation applies, so the check tests the real thing. The 6.3-aligned cloud is a
+    # fallback, and on some captures its own placement is well off (see KNOWN_ISSUES), so a
+    # check built on it can score a correct bridge as wrong.
+    #
+    # Never a run's centroids.json: that is written by a previous generation run, so with
+    # --variant it can hold a centroid from a different scene entirely. Print the source.
     cen, src = None, None
     for osrc in (cfg.get("object_sources") or []):
         op = osrc.get("object_poses")
@@ -447,21 +419,14 @@ def _bridge_cmd(args):
                 _si = {int(f): i for i, f in enumerate(_s["frame_indices"])}
                 _shared = sorted(set(_oi) & set(_si))
                 if _shared:
-                    # ★ SCORE WHERE THE OBJECT IS ACTUALLY HELD. At the START of manipulation the
-                    #   gripper has not grasped yet, so "the object should be in the hand" is
-                    #   simply false there and the first frame reads as a failure. Take the
-                    #   trajectory and report the CLOSEST approach, naming its frame -- one number
-                    #   from one arbitrary frame is misleading either way.
-                    # ★★ SCORE AT THE OBJECT, NOT AT T_WO's TRANSLATION. T_WO[:3,3] is where
-                    #   the MODEL'S COORDINATE ORIGIN lands, and that origin is an arbitrary SfM
-                    #   gauge point tens of centimetres from the object's own centroid -- here
-                    #   the model centroid is [3.11, 3.89, 9.55] in its own frame, nowhere near
-                    #   zero. Scoring the translation puts a long lever on every rotation error.
-                    #   Measured 2026-10-19: scoring T_WO[:3,3] reported the object 0.37-0.57 m
-                    #   from the hand and "the bridge is wrong"; scoring T_WO @ model_centroid on
-                    #   the SAME data gives 0.30 m before the grasp falling to 0.035 m during the
-                    #   carry, which is correct. This exact trap is in CLAUDE.md and it still
-                    #   caught me twice in one evening.
+                    # Score where the object is actually held. At the start of manipulation
+                    # the gripper has not grasped yet, so report the closest approach over the
+                    # trajectory and name its frame rather than one arbitrary frame.
+                    #
+                    # Score at T_WO @ model_centroid, not at T_WO[:3,3]. The translation is
+                    # where the model's coordinate origin lands, and that origin is an
+                    # arbitrary SfM gauge point tens of centimetres from the object itself, so
+                    # scoring it puts a long lever on every rotation error.
                     _mc = None
                     try:
                         import torch as _t

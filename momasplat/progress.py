@@ -34,13 +34,11 @@ def summarise(run: str) -> dict:
     else:
         out["stages"]["sampler"] = {"status": "not reached"}
 
-    # 1b. ★ IS THE OBJECT CENTROID EVEN PLAUSIBLE?
-    # Every candidate base pose is chosen to FACE the centroid, so a centroid in the wrong
-    # place makes every pose turn the robot away from the object and the reachability probe
-    # correctly rejects all of them. That looks identical to "the sampling envelope is too
-    # wide", and on 2026-10-19 it cost hours: the real centroid was 4.12 m from the base and
-    # 2.73 m BELOW THE FLOOR (a Sim(3) fitted on a different demo), while the object was
-    # ~0.5 m away on a table. Cheap check, so always do it.
+    # 1b. Is the object centroid plausible?
+    # Every candidate base pose is chosen to face the centroid, so a centroid in the wrong
+    # place turns the robot away from the object and the probe correctly rejects every pose.
+    # That is indistinguishable from "the sampling envelope is too wide", and the check is
+    # cheap, so always do it.
     cj = os.path.join(run, "centroids.json")
     if os.path.isfile(cj):
         try:
@@ -131,13 +129,9 @@ def contact_sheet(run: str, dst: str, n: int = 6) -> str | None:
 # ---------------------------------------------------------------------------
 # Reconstruction progress
 #
-# ★ WHY THIS EXISTS. `status` only ever looked at a GENERATION run, but the reconstruction is
-#   where the hours go: a scene splat is ~7 h and its only output during that time is a progress
-#   bar buried in a sub-log. Twice now a reconstruction stage has finished in a state nobody
-#   inspected -- a scene step that exited rc=1 with a perfectly good splat, and an object step
-#   that trained for forty minutes on a Sim(3) only one of seven cameras agreed with. Both were
-#   visible on disk the whole time.
-# ★ IT READS ONLY WHAT EXISTS, never a log's claims about itself.
+# Reconstruction is where the hours go -- a scene splat runs for hours with no output but a
+# progress bar buried in a sub-log -- so `status` reports on a reconstruction tree as well as a
+# generation run. It reads only what is on disk, never a log's claims about itself.
 # ---------------------------------------------------------------------------
 
 def _count(pat: str) -> int:
@@ -145,7 +139,7 @@ def _count(pat: str) -> int:
 
 
 def _latest_checkpoint(d: str):
-    """Newest `checkpoint-N` by N. ★ NOT sorted() -- that picks 7000 over 12000 (string sort)."""
+    """Newest `checkpoint-N` by N. Not sorted(), which picks 7000 over 12000 (string sort)."""
     cks = [c for c in glob.glob(os.path.join(d, "checkpoint-*")) if os.path.isdir(c)]
     if not cks:
         return None, None
@@ -156,13 +150,10 @@ def _latest_checkpoint(d: str):
 def summarise_recon(cfg: dict) -> dict:
     """What each reconstruction stage has actually produced, from the files on disk.
 
-    ★ A TREE THIS CLI DID NOT BUILD CANNOT BE JUDGED BY THESE FILENAMES, and saying otherwise
-      makes the check worse than useless. The live trees predate this CLI: `v20_processed` has no
-      `shared_frames_merged` or `merged.mp4` at all, its scene COLMAP sits under a different
-      layout, and its scene poses are `scene_poses_fk_colmap.npz`, not the
-      `scene_poses_full_<demo>.npz` that `_write_scene_poses` writes. All three read as failures
-      here and none of them is one. The provenance stamp the in-place guard writes is what tells
-      the two cases apart, so the report leads with it and withholds the verdicts.
+    A tree this CLI did not build cannot be judged by these filenames. The older trees use a
+    different layout and different scene-pose names, all of which read as failures here and
+    none of which is one. The provenance stamp the in-place guard writes tells the two cases
+    apart, so the report leads with it and withholds the verdicts.
     """
     inp = cfg["input_dir"]
     colmap = os.path.join(cfg["scene"]["colmap_dir"], "colmap")
@@ -194,9 +185,9 @@ def summarise_recon(cfg: dict) -> dict:
     ck, step = _latest_checkpoint(cfg["scene"]["out_splat"])
     scene["splat_checkpoint"] = os.path.basename(ck) if ck else None
     scene["splat_step"] = step
-    # ★ The file GENERATION reads. It is written only after the scene step exits 0, and that step
-    #   spent days exiting 1 for a post-training reason -- so a complete splat with no poses next
-    #   to it is the signature of that bug. `--step poses` fixes it without retraining.
+    # The file generation reads. It is written only after the scene step exits 0, so a complete
+    # splat with no poses beside it means a post-training sub-step failed -- `--step poses`
+    # finishes the job without retraining.
     scene["scene_poses_npz"] = _count(os.path.join(inp, "scene_poses_full_*.npz"))
     S["scene"] = scene
 
@@ -235,7 +226,7 @@ def render_recon(s: dict) -> None:
     S = s["stages"]
     print(f"\n  reconstruction  {s['input_dir']}")
     if not s.get("ours"):
-        print("  ★ this tree was NOT built by `momasplat reconstruct` (no .momasplat_tree.json).")
+        print("  this tree was not built by `momasplat reconstruct` (no .momasplat_tree.json).")
         print("    The shipped domain configs point at trees that predate this CLI and lay their")
         print("    artefacts out differently, so a missing count below is not necessarily a")
         print("    missing stage. Check the generation config's own paths with `momasplat show`.")
@@ -271,8 +262,8 @@ def render_recon(s: dict) -> None:
           f"ckpt {o.get('object_ckpt') or 'none yet'}")
     if o.get("sim3_ransac"):
         print(f"       6.3 Sim(3): {o['sim3_ransac']}")
-        # ★ The inlier count is the only honest read on this fit, and the stage exits 0 whatever
-        #   it is. Judge the result by object-poses' IoU against the recorded mask.
+        # The stage exits 0 whatever the inlier count is, so report it. Judge the result by
+        # object-poses' IoU against the recorded mask.
         try:
             n_in, n = o["sim3_ransac"].split("inliers=")[-1].split("/")
             if int(n_in) < max(4, int(0.5 * int(n))):

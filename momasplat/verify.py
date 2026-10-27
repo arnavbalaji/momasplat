@@ -2,22 +2,19 @@
 
     bin/momasplat verify --run real_scratch_camfix
 
-★ WHY THIS EXISTS. On 2026-10-19 a novel-viewpoint video was delivered in which the gripper
-  reached straight past the bottle. The origin pose had been checked against the recording and
-  looked right; robot-mask coverage was healthy on every pose. Neither can see the defect,
-  because both the causes -- the head being reverted after the camera delta was captured, and the
-  novel camera rotating about a guessed base position -- produce an error that is EXACTLY ZERO at
-  dx=dy=dyaw=0 and grows with the move. **Coverage is not coherence.**
+Checks a finished run for defects that are exactly zero at the origin pose and grow with the
+size of the viewpoint change, so neither the origin nor robot-mask coverage can see them. The
+failure they produce is a gripper that reaches past the object while every other number looks
+healthy: coverage is not coherence.
 
 THE MEASUREMENT. The gripper HOLDS the object for most of the task, so in a correct composite the
 object's silhouette must sit on the robot. We measure the distance from the rendered object's
 centroid to the nearest rendered robot pixel, using:
   - the robot mask the pipeline itself wrote (exact, not a detector), and
   - the object segmented by hue in the composite.
-★ THE ORIGIN POSE IS THE CALIBRATION. It is a known positive -- it reproduces the recording -- so
-  its score is the reference, and every novel pose is judged against it rather than against an
-  invented threshold. A detector that fires on nothing and one that fires on everything are the
-  same failure; this prints the object's pixel count so a failed segmentation is visible.
+The origin pose is the calibration. It is a known positive -- it reproduces the recording --
+so every novel pose is judged against its score rather than against an invented threshold. The
+object's pixel count is printed too, so a failed segmentation is visible rather than silent.
 """
 from __future__ import annotations
 import glob
@@ -28,11 +25,9 @@ import numpy as np
 def _object_mask_from_layer(frames_pose_dir, frame_idx):
     """The OBJECT LAYER the compositor itself rendered -- `<frame>_object.png`, RGBA.
 
-    ★ USE THIS, NOT A COLOUR DETECTOR. The first version of this check segmented the object by
-      hue and picked up the orange fruit, a red book and the yellow floor: 81-85k "object"
-      pixels against the bottle's ~25k, which scored the ORIGIN pose at 800 px and declared a
-      run with a visibly detached gripper "coherent". The pipeline already saves the exact
-      layer; there is no reason to guess at it.
+    Reads the compositor's own object layer rather than segmenting by colour -- a hue detector
+    here picks up any similarly coloured object in the scene and scores a detached gripper as
+    coherent.
     """
     import cv2
     p = os.path.join(frames_pose_dir, f"{frame_idx:06d}_object.png")
@@ -63,9 +58,8 @@ def _pose_gap(mask_dir, frames_pose_dir, fracs):
             continue
         ys, xs = np.nonzero(obj)
         d = cv2.distanceTransform(1 - rob, cv2.DIST_L2, 3)
-        # ★ CARRY THE ROBOT COVERAGE. The gap below is "distance to the NEAREST robot pixel",
-        #   which goes to zero for ANY object position once the arm fills the frame -- so the
-        #   coverage is what says whether the gap means anything at all.
+        # Carry the robot coverage: the gap is the distance to the nearest robot pixel, which
+        # goes to zero for any object position once the arm fills the frame.
         out.append((float(d[int(ys.mean()), int(xs.mean())]), npx, float(rob.mean())))
     return out or None
 
@@ -73,11 +67,9 @@ def _pose_gap(mask_dir, frames_pose_dir, fracs):
 def _appearance_vs_recording(run_dir, demo):
     """Does the ORIGIN pose actually LOOK like the recording?
 
-    ★★★★★ WHY THIS EXISTS. The coherence check below asks only whether the rendered object sits
-      on the rendered robot. It is blind to APPEARANCE, and on 2026-10-26 it passed FOUR poses as
-      "coherent" whose scene rendered BLACK and whose object was a rainbow smear -- the splat's
-      opacities had collapsed (every Gaussian <= 2% alpha, a checkpoint taken on an opacity
-      reset). A gate that approves a black video is worse than no gate.
+The coherence check below asks only whether the rendered object sits on the rendered robot,
+    which is blind to appearance: it will pass a run whose scene renders black. This compares
+    the origin pose against the recording instead.
 
     At dx=dy=dyaw=0 the generated episode is the same physical event from the same place, so the
     RECORDING is the reference and nothing else is needed -- no ground truth, no segmentation.
@@ -160,12 +152,8 @@ def run(run_dir: str) -> int:
                         int(np.mean([n for _, n, _ in g])), lab,
                         float(np.mean([c for _, _, c in g]))))
     if not results:
-        # ★ SAY WHY, not "no object segmented?". The usual cause is mundane and fixable: the
-        #   run had `save_frames: false`, so `frames/<demo>/<pose>/<frame>_object.png` -- the
-        #   object layer this check reads -- was never written. base.yaml now ships it ON for
-        #   BOTH domains for exactly this reason: it used to be off in base.yaml and on only in
-        #   real.yaml, so the release's advertised check ran on real and refused on sim. A run
-        #   made before that change, or one that turned it off deliberately, still lands here.
+        # Name the usual cause rather than just reporting no object: the run had
+        # `save_frames: false`, so the object layer this reads was never written.
         cfgp = os.path.join(run_dir, "config.yaml")
         saved = None
         if os.path.isfile(cfgp):
@@ -191,36 +179,28 @@ def run(run_dir: str) -> int:
     print(f"\n[momasplat] OBJECT-TO-GRIPPER COHERENCE  ({run_dir})")
     print("            distance from the rendered object's centroid to the nearest robot pixel")
     if ref is None:
-        print("            ★ NO ORIGIN POSE IN THIS RUN -- there is no calibration, so these")
+        print("            no origin pose in this run -- there is no calibration, so these")
         print("              numbers have no reference. Generate the origin too.")
     else:
         print(f"            origin = {ref:.0f} px, and that is the reference (it reproduces "
               "the recording)")
-    # ★ JUDGE THE GAP AGAINST THE OBJECT'S OWN SIZE, NOT AN INVENTED PIXEL NUMBER. The
-    #   equivalent radius sqrt(area/pi) is the natural scale: a gap of one radius means the
-    #   gripper has slipped off the object entirely. A fixed cutoff cannot survive a change of
-    #   resolution, object or camera distance -- and the first version of this, 2.5x the origin,
-    #   flagged a 37 px pose that is visibly fine next to a 404 px one that is visibly broken.
-    #   Calibration points, all looked at: origin 10-12 px good; 18 and 37 px good; 90 px
-    #   marginal (fingers just above the bottle); 404 and 434 px plainly wrong.
-    # ★★★★★ AND THE GAP IS MEANINGLESS ONCE THE ARM FILLS THE FRAME. This check passed two
-    #   poses -- +12.2 deg at 21 px and +15.1 deg at 19 px, BETTER than a visibly good 47 px
-    #   pose -- in which the arm covers the whole picture and the gripper is nowhere near the
-    #   bottle. LOOKED AT THEM: the bottle sits at the frame edge, unheld.
-    #   WHY: the gap is the distance to the NEAREST ROBOT PIXEL, so when the robot covers 21% of
-    #   the frame instead of 8%, every point is near the robot and the metric CANNOT FAIL.
-    #   ★ THE TELL IS THE INVERTED RANKING, which this project has now seen three times (the
-    #     arm-visibility gate, the hue detector, this): THE TWO WORST POSES HAD THE SMALLEST
-    #     GAPS. When the score improves as the output gets worse, the score is degenerate.
-    #   CALIBRATED ON POSES I LOOKED AT, as this project requires -- robot coverage relative to
-    #   the origin's: good 0.91x / 0.95x / 1.00x, broken 1.68x / 2.21x / 2.72x. The cut is 1.4x,
-    #   and above it the honest verdict is "I cannot judge this", NOT "coherent".
+    # Judge the gap against the object's own size. The equivalent radius sqrt(area/pi) is the
+    # natural scale -- a gap of one radius means the gripper has left the object entirely --
+    # and a fixed pixel cutoff cannot survive a change of resolution, object or camera
+    # distance.
+    # The gap is meaningless once the arm fills the frame: it has passed poses at 19-21 px,
+    # better than a visibly good 47 px pose, in which the gripper was nowhere near the object.
+    # When the robot covers a fifth of the frame instead of a twelfth, every point is near the
+    # robot and the metric cannot fail -- the tell was that the two worst poses scored the
+    # smallest gaps. The cut is 1.4x the origin's coverage, calibrated on poses that were
+    # looked at: good 0.91/0.95/1.00x, broken 1.68/2.21/2.72x. Above it the honest answer is
+    # that the check cannot judge the pose, not that the pose is fine.
     cov0 = None
     for yaw, gap, npx, lab, cov in results:
         if abs(yaw) < 1e-6:
             cov0 = cov
-    # ★ APPEARANCE FIRST. If the origin does not look like the recording, nothing below means
-    #   anything -- the coherence numbers stay small on a black frame.
+    # Appearance first: if the origin does not look like the recording then nothing below
+    # means anything, because the coherence numbers stay small on a black frame.
     ap = _appearance_vs_recording(run_dir, demo)
     if ap is None:
         print("            appearance vs the recording: NOT CHECKED (need the origin pose's "
@@ -231,14 +211,14 @@ def run(run_dir: str) -> int:
         print(f"            appearance at the origin, over {n} frames: generated mean "
               f"{gm:.1f} vs recording {rm:.1f}  ({ratio:.2f}x),  mean|diff| {dm:.1f}")
         if ratio < 0.6 or ratio > 1.6:
-            print("            ★★ THE ORIGIN DOES NOT LOOK LIKE THE RECORDING. At dx=dy=dyaw=0 it")
+            print("            the origin does not look like the recording. At dx=dy=dyaw=0 it")
             print("               should reproduce it. A ratio far from 1 means the SCENE SPLAT is")
             print("               wrong, not the placement -- check the checkpoint's opacities")
             print("               (sigmoid(opacities).max(); a collapsed splat renders black and")
             print("               every checkpoint on an opacity reset is collapsed). The")
             print("               coherence table below CANNOT see this.")
         elif dm > 60:
-            print("            ★ the origin differs a lot from the recording (mean|diff| > 60) --")
+            print("            the origin differs a lot from the recording (mean|diff| > 60) --")
             print("              LOOK at a frame before trusting the table below.")
 
     print(f"\n{'rendered yaw':>13} {'object px':>10} {'gap px':>8} {'gap/radius':>11} "
@@ -257,12 +237,12 @@ def run(run_dir: str) -> int:
         elif abs(yaw) < 1e-6:
             v = "reference"
         elif rel is not None and rel > 1.4:
-            v = "★ CANNOT JUDGE -- the arm fills the frame; LOOK at it"
+            v = "CANNOT JUDGE -- the arm fills the frame; look at it"
             degen += 1
         elif frac <= 1.0:
             v = "coherent" if frac <= 0.5 else "marginal -- look at it"
         else:
-            v = "★ DECOUPLED -- the gripper is off the object"
+            v = "DECOUPLED -- the gripper is off the object"
             bad += 1
         print(f"{yaw:>12.1f}° {npx:>10} {gap:>8.0f} {frac:>11.2f} {covs:>10}   {v}")
     if degen:
@@ -270,9 +250,9 @@ def run(run_dir: str) -> int:
               "as the origin does.\n            The camera has moved INTO the arm, so the gap "
               "below is small for any object\n            position and this check cannot "
               "discriminate. Do NOT read those as passes.")
-    # ★ OCCLUSION IS THIS CHECK'S BLIND SPOT. "The object's centroid is on the robot" is also
-    #   true when the ARM HIDES THE OBJECT, which scores a perfect 0 px. Flag a pose whose object
-    #   silhouette has shrunk a lot against the origin so it is not read as a clean pass.
+    # Occlusion is this check's blind spot: "the object is on the robot" is also true when the
+    # arm hides it, which scores a perfect 0 px. Flag a pose whose object silhouette has shrunk
+    # sharply against the origin so it is not read as a clean pass.
     if ref is not None and origin:
         n0 = origin[0][2]
         for yaw, gap, npx, lab, _cov in results:

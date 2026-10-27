@@ -2,7 +2,7 @@
 
     bin/momasplat video --run sim_demo_8
 
-★ WHY THIS EXISTS, AND WHY IT RE-ENCODES.
+Why this re-encodes.
 
 1. `<run>/videos/*.mp4` is NOT the generated demo. It is the simulator's own render. The
    generated demo -- scene splat + object splat + robot, composited by depth -- lives in the h5
@@ -79,14 +79,9 @@ def h5_to_mp4(h5_path: str, out_path: str, fps: int = 30) -> str | None:
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     try:
         for fr in _frames_from_h5(h5_path):
-            # ★ THE GENERATED h5 IS **RGB**, hence -pix_fmt rgb24 (fixed 2026-10-19).
-            #   Do not carry over the raw-capture convention: a REAL capture h5 stores
-            #   obs/tiago_head_image as BGR, but the GENERATED h5 under the same field name is
-            #   written by our own compositor and is RGB. Same key, opposite order. Exporting
-            #   with bgr24 swapped R and B in every delivered video.
-            #   VERIFIED both ways: the generated real frames match the recorded PNG in R,G,B
-            #   order, and the generated sim frames match the sim SOURCE h5 channel-for-channel
-            #   (and that source is RGB).
+            # The generated h5 is RGB, hence rgb24. A real capture h5 stores
+            # obs/tiago_head_image as BGR, but the generated file under that same key is
+            # written by our compositor and is RGB -- same key, opposite order.
             p.stdin.write(np.ascontiguousarray(fr, dtype=np.uint8).tobytes())
     finally:
         p.stdin.close()

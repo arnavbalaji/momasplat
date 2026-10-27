@@ -7,8 +7,8 @@ Each stage shells out to the existing pipeline script with a config written in t
 script reads — the shapes differ between scripts, which is a large part of why these steps were
 hard to run. The schema differences are encoded here once instead of in every hand-made YAML.
 
-★ Every stage runs in ONE env (`momasplat_gen`). The working configs previously named four
-  (moma / gsplat_wg_og / sam2 / fastvggt); that is the whole point of the env merge.
+Every stage runs in one environment, `momasplat_gen`. The working configs previously named
+four of them.
 """
 from __future__ import annotations
 import os, subprocess, yaml
@@ -17,19 +17,14 @@ from . import config as _cfg
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIGS = os.path.join(HERE, "configs")
 
-# ★ `segment` and `track` are the SAME script, split at its human verification gate:
-#   segment = GroundingDINO detection (cheap, produces masks to look at)
-#   track   = SAM2 video tracking + postprocessing (expensive, inherits those masks)
-# Splitting them is why a detached run works at all -- the gate used to be a bare input().
+# `segment` and `track` are the same script split at its verification gate: segment runs
+# GroundingDINO and produces masks to look at, track runs SAM2 over them. The split is what
+# lets a detached run work -- the gate was a bare input().
 STEPS = ("prep", "segment", "track", "scene", "object")
 
-# ★ `poses` IS NOT A PIPELINE STAGE. It is the scene step's POST-TRAINING work, exposed on
-#   its own so a scene run that trained fine and then failed afterwards can be finished
-#   WITHOUT retraining the splat (7 h on a 4-demo subset). That is not hypothetical: the
-#   scene step exited rc=1 on BOTH domains for days while the splat was perfect, because
-#   `interpolate_frames_with_outlier_detection.py` wanted a frames dir this pipeline never
-#   creates -- and a non-zero rc skipped `_write_scene_poses`, which generation needs.
-#   See docs/KNOWN_ISSUES.md.
+# `poses` is not a pipeline stage. It is the scene step's post-training work, exposed
+# separately so a scene run that trained fine and failed afterwards can be finished without
+# retraining the splat. See docs/KNOWN_ISSUES.md.
 EXTRA_STEPS = ("poses",)
 
 SCRIPTS = {
@@ -82,19 +77,15 @@ def _env(cfg: dict) -> dict:
     e = dict(os.environ)
     if cfg.get("assume_verified"):
         e["MOMASPLAT_ASSUME_VERIFIED"] = "1"
-    # ★ SOURCE_BGR. The REAL h5 stores obs/tiago_head_image as BGR. Step 0 defaults to treating it
-    #   as RGB and converts, which SWAPS the channels: verified on a from-scratch run, the raw frame
-    #   has R>B (warm wood) and the extracted PNG came out B>R. Swapped colour degrades
-    #   GroundingDINO (text-prompted on natural images) and therefore every mask downstream.
-    #   Sim frames are genuinely RGB, so this is per-domain, not global.
+    # The real h5 stores obs/tiago_head_image as BGR while sim frames are genuinely RGB, so
+    # this is per-domain. Getting it wrong swaps the channels, which degrades GroundingDINO --
+    # text-prompted on natural images -- and therefore every mask downstream.
     e["SOURCE_BGR"] = "1" if cfg.get("source_bgr") else "0"
-    # ★ POOL THE NAVIGATION CLIPS FOR THE 6.3 BRIDGE. filter_frames.py otherwise keeps the
-    #   single best nav clip and discards the rest, and the object BA then registers only a
-    #   handful of nav frames -- `estimate_sim3_from_cameras.py` needs FOUR cameras the object
-    #   and scene models share and refuses below that. MEASURED on the from-scratch sim run:
-    #   one clip gave 90 registered nav frames -> 21 after the size filter -> 13 submitted ->
-    #   **2** that the object BA registered, and the stage failed. It is a config key rather
-    #   than a bare env var because this is the first thing to reach for when 6.3 fails.
+    # Pool the navigation clips for the 6.3 bridge. filter_frames.py otherwise keeps the
+    # single best clip, and after the size filter the object BA may register too few nav
+    # frames for `estimate_sim3_from_cameras.py`, which needs four shared cameras. This is a
+    # config key rather than an env var because it is the first thing to reach for when 6.3
+    # fails.
     if cfg.get("nav_all_clips"):
         e["MOMA_NAV_ALL_CLIPS"] = "1"
     if os.environ.get("MOMASPLAT_WANDB", "0") != "1":
@@ -106,10 +97,9 @@ def _env(cfg: dict) -> dict:
 def _write_intrinsics(cfg: dict) -> None:
     """Write <input_dir>/intrinsics.json from the config if it is not there.
 
-    ★ run_object_gsplat.py REQUIRES this file and NO stage of the pipeline writes it -- on the
-      original tree it had been created by hand in September, so a from-scratch run died at the
-      object step with "Intrinsics JSON does not exist" and nothing said where it should come
-      from. The same numbers are the generation config's K_ros; keep the two in step.
+    run_object_gsplat.py requires this file and no other stage writes it, so a from-scratch
+    run would die at the object step without it. The same numbers are the generation config's
+    K_ros; keep the two in step.
     """
     import json
     path = os.path.join(cfg["input_dir"], "intrinsics.json")
@@ -131,13 +121,11 @@ def _nav_demos(input_dir: str, from_man_approach: bool = False) -> list:
     manipulation, so without them there is no baseline and the reconstruction has no scale.
     Both metadata schemas are read -- the rich one keyed by demo, and the flat nav/man lists.
 
-    ★ `from_man_approach` ALSO OFFERS EACH MANIPULATION DEMO'S OWN DRIVING APPROACH, and that is
-      strictly better bridge data than a separate nav clip: a moving camera watching a STATIC
-      object, in the SAME episode, already posed by the scene model. `build_nav_man_intervals`
-      in filter_frames.py already handles it correctly -- for a demo that is not marked nav-only
-      it uses the PRE-MANIPULATION PREFIX, not the whole span, so the manipulation half (where
-      the object moves, which would break 6.3's static-object premise) is excluded. The capability
-      was there; nothing ever passed the demos in.
+    `from_man_approach` also offers each manipulation demo's own driving approach, which is
+    better bridge data than a separate nav clip: a moving camera watching a static object, in
+    the same episode, already posed by the scene model. `build_nav_man_intervals` uses the
+    pre-manipulation prefix for such a demo, so the half where the object moves -- which would
+    break 6.3's static-object premise -- is excluded.
       WHY IT MATTERS, measured on the from-scratch sim run: the 6.3 fit got 7 shared cameras
       spanning 56 frames and **1 of 7 RANSAC inliers**, which left the object model sitting
       33.32 deg off the scene vertical (real's, from a 31/31 fit, is 6.46 deg off) and capped the
@@ -205,9 +193,9 @@ def step_config(cfg: dict, step: str, out_dir: str) -> str:
         # run_object_gsplat.py splits its keys across three sections, and -- unlike the scene
         # script -- it does NOT derive nav_demo itself. Missing nav_demo is a KeyError at the
         # Sim(3) step, after VGGT has already run.
-        # ★ env/filter_env were gsplat_wg_og and fastvggt, split ONLY because two different
-        #   packages are both called `pycolmap` (SceneManager vs Reconstruction). With the
-        #   pure-python one vendored as `pycolmap_scene`, one env serves both. See INSTALL.md.
+        # These were two environments, split only because two different packages are both
+        # called `pycolmap`. With the pure-python one vendored as `pycolmap_scene`, one env
+        # serves both. See INSTALL.md.
         if not o.get("nav_demo"):
             o["nav_demo"] = _nav_demos(cfg["input_dir"],
                                        bool(cfg.get("nav_from_man_approach")))
@@ -240,15 +228,12 @@ _OUTPUTS = {
              "global_start_end_frames.json", "merged.mp4"],
     "segment": ["gsam_outputs", "il_frames_padded/start_clicks.json"],
     "track":   ["sam2_outputs", "masks"],
-    # ★ scene_colmap/colmap is listed because a FAILED colmap run leaves a non-empty
-    #   directory behind, and the stage's own "does a model exist?" test used to accept that
-    #   and skip straight to training. Fixed in run_scene_gsplat_with_gsam.py too, but a
-    #   --force should still clear it.
+    # scene_colmap/colmap is listed because a failed colmap run leaves a non-empty directory
+    # behind, which the stage's own "does a model exist?" test would accept.
     "scene":   ["scene_colmap/colmap", "gsplat_scene"],
-    # ★ The object stage's dirs are named after its settings, so these MUST be globs -- and
-    #   `filtered_obj_*` has to go too: filter_frames.py copies the newly selected frames into
-    #   `images/` without emptying it first, so a re-run with a different selection would train
-    #   on the union of both selections.
+    # The object stage names its dirs after its settings, so these must be globs.
+    # `filtered_obj_*` has to go too: filter_frames.py copies newly selected frames into
+    # `images/` without emptying it, so a re-run would train on the union of both selections.
     "object":  ["object_gsplat_results*", "filtered_obj_*"],
 }
 
@@ -256,11 +241,8 @@ _OUTPUTS = {
 def _clear(cfg: dict, step: str) -> None:
     """Remove a stage's outputs so it genuinely re-runs.
 
-    ★ ENTRIES ARE GLOBS, AND THEY HAVE TO BE. The object stage names its output directory after
-      its own settings -- `object_gsplat_results_iou_0.5_obj_0_`, not `object_gsplat_results` --
-      so the literal name matched NOTHING and `--force --step object` silently cleared nothing
-      at all while printing no sign of it. Same class as the prep stage's `[skip] all outputs
-      already present`: you change a setting, re-run, and keep the old output.
+    Entries are globs: the object stage names its output directory after its own settings, so
+    a literal name matches nothing and `--force` would silently clear nothing.
     """
     import glob, shutil
     base = cfg["input_dir"]
@@ -286,27 +268,23 @@ _LIVE_MARKERS = ("il_frames_padded", "scene_colmap", "shared_frames_merged", "me
 def _guard_inplace(cfg: dict, steps: list, force: bool) -> None:
     """Refuse to overwrite a reconstruction that already exists, unless asked explicitly.
 
-    ★ THE SHIPPED `recon_sim.yaml` WRITES INTO THE LIVE SIM TREE. Its `input_dir` is
-      `v20_processed`, which is where months of reconstruction live and what every generation
-      config consumes. `reconstruct --domain sim --step prep` would re-extract into it, and
-      `--force` would DELETE a stage's outputs there first. A reader following README.md in
-      order would do exactly that on their first afternoon.
-    ★ The real domain has the same shape: `recon_real.yaml` writes into
-      `real_bottle_pipeline/processed`.
-      This is why `recon_scratch_real.yaml` exists -- it points at a throwaway tree. Use that
-      pattern to exercise the pipeline; point a domain config at a live tree only when you
-      genuinely mean to rebuild it.
+    The shipped domain configs point `input_dir` at the live trees, where the existing
+    reconstructions live and from which every generation config reads. `--step prep` would
+    re-extract into one and `--force` would delete a stage's outputs there first, which is
+    what someone following the README in order would do on their first afternoon.
+
+    This is why the `recon_scratch_*.yaml` configs exist: they point at a throwaway tree. Use
+    that pattern to exercise the pipeline, and a domain config only to genuinely rebuild.
     """
     out = cfg.get("input_dir", "")
     present = [m for m in _LIVE_MARKERS if os.path.exists(os.path.join(out, m))]
     if not present:
         _stamp_tree(cfg)
         return
-    # ★ A TREE THIS CLI BUILT ITSELF IS NOT A TREE TO PROTECT. The first version of this guard
-    #   looked only at whether the directory "looks reconstructed", so it also refused `--force`
-    #   on the throwaway trees it had created minutes earlier -- which is the normal way to redo
-    #   a stage after changing a setting, and the refusal names the LIVE tree as the reason.
-    #   The stamp distinguishes the two cases: v20_processed has none, runs/scratch_sim does.
+    # A tree this CLI built itself is not a tree to protect. Asking only whether a directory
+    # "looks reconstructed" would also refuse `--force` on a throwaway tree created minutes
+    # earlier, which is the normal way to redo a stage after changing a setting. The
+    # provenance stamp distinguishes the two cases.
     own = _tree_stamp(out)
     if own and own.get("config") == cfg.get("_config_name"):
         print(f"[momasplat] {out} was built by this config "
@@ -366,20 +344,17 @@ def _stamp_tree(cfg: dict) -> None:
 def _link_colmap_images(cfg: dict) -> None:
     """Point the COLMAP model at the frames it was built from.
 
-    ★ WITHOUT THIS THE SCENE STEP EXITS rc=1 EVEN THOUGH THE SPLAT IS FINE. Training succeeds
-      and writes every checkpoint; then a post-training sub-step
-      (`interpolate_frames_with_outlier_detection.py`, which produces
-      `scene_colmap/scene_poses_interpolated.npz`) dies with
+    Without this the scene step exits rc=1 even though the splat is fine: training writes
+    every checkpoint, and then `interpolate_frames_with_outlier_detection.py` dies with
 
           ValueError: Image folder .../scene_colmap/frames does not exist.
 
       because gsplat's COLMAP `Parser` looks for `<data_dir>/images_rgba`, then
       `<data_dir>/images`, and otherwise falls back to `dirname(data_dir)/frames` -- a directory
       this pipeline never creates. The frames actually live in `<input_dir>/shared_frames_merged`.
-      ★ THIS HAD BEEN FAILING ON BOTH DOMAINS AND WENT UNNOTICED, because the scene splat it
-        produces IS usable and every downstream consumer reads the checkpoint directly. The
-        stage's own exit code was the only symptom, and a 7-hour run that ends in a red line
-        gets read as "the splat failed".
+    This failed on both domains unnoticed for some time, because the splat it produces is
+    usable and every downstream consumer reads the checkpoint directly -- the exit code was
+    the only symptom.
     """
     root = os.path.join(cfg["scene"]["colmap_dir"], "colmap")
     if not os.path.isdir(root):
@@ -400,16 +375,13 @@ def _link_colmap_images(cfg: dict) -> None:
 def _write_scene_poses(cfg: dict) -> None:
     """Emit the per-demo camera track that generation reads as `scene_poses`.
 
-    ★ GENERATION REQUIRES THIS FILE AND NO STAGE EVER WROTE IT. On the live real tree it was
-      authored by hand in September. A from-scratch run therefore reconstructed a scene
-      perfectly and still could not generate -- the sort of gap that only shows up when you
-      actually run the thing end to end.
+    Generation requires this file and no stage used to write it, so a from-scratch run could
+    reconstruct a scene perfectly and still not generate.
 
-    ★ A PARKED BASE IS NOT A FAILURE. The real capture's base does not move during manipulation,
-      so the scene reconstruction registers ONE frame of such a demo. That one pose is the
-      camera for the whole episode and is written out as such. Do not "fix" it by interpolating
-      something that did not happen. For a demo whose base DOES move, every registered frame is
-      written and the gaps are filled from the nearest registered pose.
+    A parked base is not a failure. If the base does not move during manipulation the scene
+    reconstruction registers one frame of that demo, and that pose is the camera for the whole
+    episode. Do not interpolate motion that did not happen. Where the base does move, every
+    registered frame is written and gaps are filled from the nearest registered pose.
     """
     import json
     import numpy as np
@@ -453,22 +425,19 @@ def _write_scene_poses(cfg: dict) -> None:
 def _ensure_object_sparse(cfg: dict) -> None:
     """Guarantee `<object_root>/sparse` exists, as the 6.3-ALIGNED model.
 
-    ★ GENERATION LOADS THE OBJECT MODEL THROUGH A COLMAP READER THAT LOOKS FOR `sparse/`, AND
-      THE OBJECT STEP CREATES THAT DIRECTORY ONLY TRANSIENTLY. `run_object_gsplat.py` copies
-      `sparse_aligned` -> `sparse` just before training and nothing keeps it afterwards. On the
-      from-scratch run (2026-10-19) it was gone by the time generation ran, and generation died
-      four frames deep in someone else's library with
+    Generation loads the object model through a COLMAP reader that looks for `sparse/`, but
+    the object step creates that directory only transiently: `run_object_gsplat.py` copies
+    `sparse_aligned` -> `sparse` just before training and nothing keeps it. Without this,
+    generation dies several frames deep in another library with
 
           pycolmap_scene/scene_manager.py: IOError('no cameras file found')
 
       which names neither the object step nor the missing directory. Re-creating it here makes
       the object step's output self-contained.
 
-    ★ IT MUST BE `sparse_aligned`, NOT `sparse_ba`. The Gaussian model is trained on the ALIGNED
-      cameras, so the model's own frame is the SCENE frame -- verified by comparing the
-      checkpoint's Gaussian means (median [2.118 2.732 6.447]) against sparse_aligned's points
-      ([2.094 2.693 6.448]) and sparse_ba's ([-0.109 -0.015 0.416]). Linking the wrong one puts
-      the object metres away with no error at all.
+    It must be `sparse_aligned`, not `sparse_ba`: the Gaussian model is trained on the aligned
+    cameras, so the model's own frame is the scene frame. Linking the wrong one puts the object
+    metres away and raises no error.
     """
     import shutil
     root = (cfg.get("object") or {}).get("model_root") or cfg.get("object_root")
@@ -499,10 +468,9 @@ def _ensure_object_sparse(cfg: dict) -> None:
 def _scene_failure_hint(cfg: dict, domain: str) -> None:
     """Say which half of the scene step failed, because the exit code does not.
 
-    ★ A LONG RUN THAT ENDS IN A RED LINE READS AS "the splat failed", AND HERE THAT IS USUALLY
-      BACKWARDS. Training writes `checkpoint-*` and `output.zip` long before the stage ends; the
-      post-training sub-steps then run, and one of them failing takes the whole stage's exit
-      code down with it. I read such a line as a 7-hour loss once and nearly retrained.
+    A long run ending in a red line reads as "the splat failed", and here that is usually
+    backwards: training writes `checkpoint-*` and `output.zip` well before the stage ends, and
+    a post-training sub-step failing takes the stage's exit code down with it.
     """
     import glob
     out = cfg["scene"].get("out_splat")
@@ -513,7 +481,7 @@ def _scene_failure_hint(cfg: dict, domain: str) -> None:
         return
     best = max(cks, key=lambda c: int(c.rsplit("-", 1)[-1]))
     print("[momasplat] ")
-    print(f"[momasplat] ★ THE SPLAT IS PRESENT: {best}")
+    print(f"[momasplat] the splat is present: {best}")
     print("[momasplat]   so the failure is in a POST-TRAINING sub-step, not in training. Do NOT")
     print("[momasplat]   re-run `--step scene` -- that retrains from zero. Finish the stage with:")
     print(f"[momasplat]       bin/momasplat reconstruct --domain {domain} --step poses")
@@ -523,19 +491,16 @@ def _scene_failure_hint(cfg: dict, domain: str) -> None:
 def _check_object_sim3(cfg: dict) -> None:
     """Report the quality of the 6.3 object->scene Sim(3), which nothing else does.
 
-    ★ THE STAGE REPORTS SUCCESS ON A FIT THAT IS PLAINLY WRONG. Measured on the from-scratch sim
-      run 2026-10-21: `estimate_sim3_from_cameras.py` searches scale in a HARDCODED [0.5, 30.0]
-      and returned s=0.6069 with **1 of 7 RANSAC inliers**, while the 7 shared cameras imply a
-      median pairwise scale of 13.4 (spread 4.3-98.3). The aligned object cloud came out
-      0.0148 units across in a scene 50.7 units across -- 0.03% where a 0.2 m object in a room
-      should be a few percent, i.e. ~100x too small -- and the stage exited 0 and went on to
-      train a splat on it for forty minutes.
-    ★ THE RATIO IS THE CHECK, NOT THE UNITS. Comparing the object's trimmed extent with the
-      SCENE's extent needs no metre scale and no ground truth, so it works on any capture.
-    ★ AND A BAD Sim(3) IS NOT NECESSARILY FATAL HERE: `momasplat object-poses` re-measures the
-      object's height against the RECORDED mask and rescales the model, which is exactly how the
-      real capture's 1.48x shortfall was absorbed. So this prints a verdict rather than failing
-      the stage -- but you must not go on believing the Sim(3).
+    The object step exits 0 whatever the 6.3 fit's inlier count is, and a badly unfitted
+    Sim(3) can leave the aligned object a hundred times too small while the stage goes on to
+    train a splat on it.
+
+    The ratio is the check, not the units: comparing the object's trimmed extent against the
+    scene's needs no metre scale and no ground truth, so it works on any capture.
+
+    A bad Sim(3) is not necessarily fatal, because `object-poses` re-measures the object's
+    height against the recorded mask and rescales the model. So this prints a verdict rather
+    than failing the stage -- but do not go on believing the Sim(3).
     """
     import glob
     cands = sorted(glob.glob(os.path.join(cfg["input_dir"], "filtered_obj_*")))
@@ -543,7 +508,7 @@ def _check_object_sim3(cfg: dict) -> None:
         return
     root = cands[-1]
     log = os.path.join(root, "pipeline_logs", "05_estimate_sim3.log")
-    # ★ The ALIGNED COLMAP MODEL, not the .ply beside it -- same points, and it reads with
+    # The aligned COLMAP model, not the .ply beside it -- same points, and it reads with
     #   pycolmap, which this stage already requires. The .ply needs `plyfile`, which is not in
     #   the environment spec, so a check written against it silently reports nothing.
     aligned = os.path.join(root, "sim3_results", "colmap_object_aligned_sim3_pose_only")
@@ -563,9 +528,8 @@ def _check_object_sim3(cfg: dict) -> None:
         def extent(model_dir):
             """Longest side of the point cloud, 90th-percentile trimmed.
 
-            ★ TRIM BEFORE YOU QUOTE. The raw VGGT cloud's extent is dominated by outliers
-              (measured once at 8417 x 17179 x 49113 units), so an untrimmed extent is
-              meaningless.
+            Trimmed because the raw VGGT cloud's extent is dominated by outliers, which
+            makes an untrimmed extent meaningless.
             """
             P = np.array([p.xyz for p in pycolmap.Reconstruction(model_dir).points3D.values()])
             d = np.linalg.norm(P - np.median(P, 0), axis=1)
@@ -580,7 +544,7 @@ def _check_object_sim3(cfg: dict) -> None:
     print(f"[momasplat]   aligned object extent {obj:.4f} units vs scene extent {scn:.2f} "
           f"units = {pct:.3f}% of the scene")
     if pct < 0.5:
-        print("[momasplat]   ★★ THAT IS FAR TOO SMALL. A graspable object is a few percent of a")
+        print("[momasplat]   that is far too small. A graspable object is a few percent of a")
         print("[momasplat]      room, so the Sim(3) SCALE IS WRONG. Read the inlier count above:")
         print("[momasplat]      if few cameras agree, the transform is UNFITTED, not mis-scaled,")
         print("[momasplat]      and the reported scale is whichever hypothesis was drawn first.")
@@ -592,7 +556,7 @@ def _check_object_sim3(cfg: dict) -> None:
         print("[momasplat]      scale -- that is how the real capture's 1.48x shortfall was")
         print("[momasplat]      handled -- but CHECK ITS REPORTED IoU before generating anything.")
     elif pct > 25.0:
-        print("[momasplat]   ★★ THAT IS FAR TOO LARGE for a graspable object. Same conclusion, "
+        print("[momasplat]   that is far too large for a graspable object. Same conclusion, "
               "opposite direction.")
     else:
         print("[momasplat]   that is a plausible size for a graspable object.")
@@ -610,7 +574,7 @@ def _object_failure_hint(cfg: dict, domain: str) -> None:
         return
     got = [l for l in txt.splitlines() if "common camera poses" in l or "Total common frames" in l]
     print("[momasplat] ")
-    print("[momasplat] ★ THE 6.3 OBJECT->SCENE Sim(3) FAILED FOR LACK OF SHARED CAMERAS, not")
+    print("[momasplat] the 6.3 object->scene Sim(3) failed for lack of shared cameras, not")
     print("[momasplat]   because anything crashed. The object VGGT run and the scene COLMAP run")
     print("[momasplat]   must POSE THE SAME FRAMES TWICE, and too few navigation frames survived")
     print("[momasplat]   into both:")
@@ -641,10 +605,9 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
     else:
         steps = [step]
 
-    # ★ Guard only the DESTRUCTIVE cases. `--step prep` re-extracts the whole tree and `--force`
-    #   deletes a stage's outputs; resuming with track/scene/object is additive and must not be
-    #   blocked -- that is the normal way to finish a run after the mask-verification stop, and
-    #   the first version of this guard refused it.
+    # Guard only the destructive cases: `--step prep` re-extracts the whole tree and `--force`
+    # deletes a stage's outputs, while resuming with track/scene/object is additive and is the
+    # normal way to continue after the mask-verification stop.
     if not dry and ("prep" in steps or force):
         _guard_inplace(cfg, steps, force)
 
@@ -668,8 +631,8 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
             # WORKERS is capped: the script defaults to nproc, which maxes a shared machine.
             sh = os.path.join(cfg["repo"], "data", "generate_initial_video_parallel.sh")
             raw, out = cfg["raw_h5"], cfg["input_dir"]
-            # ★ MUST go through `conda run`, not bare bash: the script calls plain `python`,
-            #   which otherwise resolves to the SYSTEM python (3.8 here) and dies importing wandb.
+            # Must go through `conda run` rather than bare bash: the script calls plain
+            # `python`, which otherwise resolves to the system interpreter.
             cmd = [cfg["conda_bin"], "run", "--no-capture-output", "-n", cfg["env_name"],
                    "bash", sh, raw, out, str(cfg.get("prep_workers", 8))]
             print(f"\n[momasplat] === step prep ({domain}) ===")

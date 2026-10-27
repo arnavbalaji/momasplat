@@ -36,11 +36,9 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
          variant: str | None = None) -> dict:
     """base.yaml + <domain>.yaml + (optional) <variant>.yaml + CLI overrides.
 
-    ★ A VARIANT IS THE SAME DOMAIN AGAINST DIFFERENT ARTEFACTS. The shipped real config points
-      at the artefacts WE built over months; `--variant real_scratch` points at the ones a
-      from-scratch `reconstruct` run produces, so the release can be exercised end to end
-      without a single hand-made file. It is a third merge layer, not a third domain: every
-      domain difference still lives in real.yaml / sim.yaml.
+    A variant is the same domain against different artefacts: `--variant real_scratch` points
+    the real domain at what a from-scratch `reconstruct` run produced. It is a third merge
+    layer, not a third domain -- every domain difference still lives in real.yaml / sim.yaml.
     """
     if domain not in ("sim", "real"):
         raise SystemExit(f"domain must be 'sim' or 'real', got {domain!r}")
@@ -59,21 +57,17 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
             raise SystemExit(f"momasplat: no variant config {vpath}. Available: {avail}")
         cfg = _deep_merge(cfg, yaml.safe_load(open(vpath)) or {})
     cfg = _deep_merge(cfg, overrides or {})
-    # ★ RECORD THE VARIANT IN THE CONFIG. Commands that derive a DEFAULT OUTPUT NAME need it,
-    #   and without it they cannot tell two variants of one domain apart. `object-poses` wrote
-    #   `obj_poses_anchorfree_sim_demo_8.npz` for BOTH the 4-demo and the full-capture sim trees
-    #   and the second silently overwrote the first (2026-10-26) -- the exact collision this
-    #   file already warns about for the run directory.
+    # Commands that derive a default output name need the variant; without it they
+    # cannot tell two reconstructions of the same domain and demo apart.
     cfg["variant"] = variant
     cfg = _expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE})
 
     demo = (cfg.get("demo_names") or [cfg.get("default_demo")])[0]
     cfg["demo_names"] = [demo]
-    # ★ THE VARIANT MUST BE IN THE RUN NAME. All four output paths below are derived from it, so
-    #   without the variant a from-scratch run writes into the SAME directory as the live-tree run
-    #   of that demo -- `runs/sim_demo_8` and `runs/real_demo_59` both already existed -- and the
-    #   two reconstructions' artefacts mix silently. The variant usually already begins with the
-    #   domain, so strip a redundant prefix rather than writing `sim_sim_scratch_demo_8`.
+    # The variant belongs in the run name: all four output paths below derive from it, so
+    # without it a from-scratch run writes into the same directory as the live-tree run of that
+    # demo and the two reconstructions' artefacts mix silently. The variant usually already
+    # starts with the domain, so strip a redundant prefix.
     if run_name:
         run = run_name
     elif variant:
@@ -83,8 +77,8 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
         run = f"{domain}_{demo}"
     cfg["run_name"] = run
 
-    # ★ THE FOUR PATH KEYS THAT MUST AGREE. Cloning a config and updating only out_dir is the
-    #   classic failure: the IK writes to the old root and the compositor finds no robot frames.
+    # These four must agree. Updating only out_dir when cloning a config leaves the IK writing
+    # to the old root, and the compositor then finds no robot frames.
     out = os.path.join(cfg["root"], "runs", run)
     cfg["out_dir"] = cfg["efs_out_dir"] = cfg["ik_root_out_dir"] = out
     cfg["ik_unified_config"] = os.path.join(out, "config.yaml")   # points at ITSELF, by construction
