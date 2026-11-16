@@ -155,5 +155,5 @@ and no hand-set gauge is needed.
 ## When these become submodules
 
 See [GIT_SETUP.md](GIT_SETUP.md). The short version: pinning submodules at the upstream commits
-**discards all 65 files**. Either carry the patches and apply them on checkout, or fork each
+**discards all 66 files**. Either carry the patches and apply them on checkout, or fork each
 repository and pin the fork.

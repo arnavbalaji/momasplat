@@ -73,7 +73,7 @@ python scripts/list_demos.py  --domain real
 python scripts/show_config.py   --domain real --variant real_scratch     # what a run will actually read
 python scripts/generate.py --domain real --variant real_scratch --demo demo_59 --dry-run
 python scripts/generate.py --domain sim  --variant sim_scratch   --demo demo_8  --dry-run
-bash tools/refresh_patches.sh --check                         # 65 files / 10 repos, all OK
+bash tools/refresh_patches.sh --check                         # 66 files / 10 repos, all OK
 ```
 
 **Look for:** every path printed exists; the head-cam offsets are *derived from head_fk*, not the
@@ -155,10 +155,23 @@ python scripts/export_video.py        --run <run>
 
 ## E. Where to distrust me — open, or thin
 
-- **The sim object model is soft.** Placement IoU: real 0.850, the 4-demo sim subset 0.759, the
-  full-capture sim tree 0.482. The overlay shows a wide halo of Gaussians around the bottle. A
-  distance-based floater prune removed 0.3%, so the halo *is* the model: the cure is closer frames,
-  not filtering. The scene half is sound but I OVERSTATED it: I told you eval PSNR 28.76 against the
+- **The sim object model is soft, and the cause is now measured.** Placement IoU: real 0.850,
+  the 4-demo sim subset 0.759, the full-capture sim tree 0.482. The overlay shows a wide halo of
+  Gaussians around the bottle, and it renders as coloured speckle in a generated video. A
+  distance-based floater prune removed 0.3%, so the halo *is* the model rather than contamination.
+  **Why:** the object splat trains on the same frames the 6.3 bridge aligns with, so pooling
+  navigation clips to help the bridge also fills the object's training set with distant views --
+  on the full capture, 169 of 253 frames. See "The scene and object stages want opposite inputs"
+  in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the fix (`nav_all_clips: false`) and how to check the
+  frame split *before* paying for the training.
+  **The rebuild under that setting measured 0.482 -> 0.632**, with the model's long axis coming
+  down from 73.7 deg off the scene vertical to 19.7 deg and the triangulation running on 50 rays
+  at 0.0028 units. It renders as a recognisable bottle rather than coloured speckle. It did NOT
+  reach the 4-demo subset's 0.759, and that residual is understood: beyond 2 core radii the model
+  has **0.00%** of its Gaussians and the whole cloud is 0.98x the core's extent, so the softness
+  is intrinsic to the reconstruction and there is nothing to prune. Closer capture frames are the
+  only remaining lever.
+  The scene half is sound but I OVERSTATED it: I told you eval PSNR 28.76 against the
   live tree's 23.57. Measured on the finished run, it is **23.28** -- i.e. the
   from-scratch full capture MATCHES the live tree (23.57), it does not beat it. The
   direction survives: 344 images scored 20.58 and 1895 scored 23.28, so more navigation
@@ -186,6 +199,11 @@ python scripts/export_video.py        --run <run>
   the same frames the splat trained on -- so a swap that is consistent through training is
   invisible to it. This is why `verify` now checks appearance against the RECORDING, and
   why eval PSNR must never be the gate on whether a splat is usable.
+
+- **On a shared machine, watch swap rather than RAM**, and know that
+  `systemd-run --user -p MemoryMax=` silently does nothing on a cgroup v1 host. Both are in
+  [KNOWN_ISSUES.md](KNOWN_ISSUES.md) under "Running this on a shared machine", along with a
+  one-line numpy mistake that cost 94 GiB.
 
 ## F. Traps that will waste your afternoon
 

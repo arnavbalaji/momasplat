@@ -68,7 +68,7 @@ activating the env is what replaces that safety net.
 
 ## Install
 
-See **[INSTALL.md](INSTALL.md)**. One conda environment, `momasplat_gen`, covers every step here.
+See **[INSTALL.md](../INSTALL.md)**. One conda environment, `momasplat_gen`, covers every step here.
 Budget about an hour, most of it compiling CUDA extensions.
 
 Quick check that things are wired up:
@@ -305,7 +305,7 @@ place"; the overlay can, and the two standing rules of this project are to look 
 to verify against the *recorded* mask rather than against a prediction.
 
 Two numbers there are per-capture and you have to supply them; both are explained in
-[docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+[docs/KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 - **`--offset`** maps this demo's local frame numbers to the merged video's global ones
   (`local = global - offset`). It differs between trees because the frame numbering does:
@@ -319,7 +319,7 @@ Two numbers there are per-capture and you have to supply them; both are explaine
   — so ~30% navigation-to-navigation spread, with two methods agreeing to 6% near demo_59.
   Measured on the from-scratch *sim* reconstruction the two clips give 8.08 and 7.78 — a 3.7%
   spread — so the drift is a property of that capture, not of the method. See
-  [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
+  [docs/KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
 ---
 
@@ -405,7 +405,7 @@ docs/                deviations from the paper, known issues, git setup, IL pipe
 generated demonstrations; `momasplat_il` trains policies on them. Their torch pins conflict —
 Isaac Sim holds generation at `2.6.0+cu124`, the training repo pins `2.7.0` — so merging them
 would mean relaxing one pin and re-validating both halves. We did not. See
-[INSTALL.md](INSTALL.md).
+[INSTALL.md](../INSTALL.md).
 
 ---
 

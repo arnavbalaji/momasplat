@@ -9,7 +9,7 @@ recipe for turning that into a real repository.
 ## The decision you have to make first
 
 > **DECIDED by the project owner, 2026-10-21: fork the third-party repositories.** We own the
-> forks, so the 65 modified files cannot be lost and a reader gets working code from one clone.
+> forks, so the 68 modified files cannot be lost and a reader gets working code from one clone.
 > No git commands have been run for this yet — the repository is still a plain directory, by
 > request. Everything below is the recipe for when that happens.
 
@@ -91,17 +91,24 @@ git submodule add https://github.com/rahul-goel/fused-ssim.git                  
 
 These are the commits the working tree was on when everything below was verified:
 
+> The **modified files** column is produced by `tools/refresh_patches.sh --check` and goes stale
+> whenever anything under `third_party/` is edited. Re-run that before a release tag and copy the
+> numbers across. (It drifted by four files between 2026-11-06 and 2026-11-09, which is how this
+> note came to exist.) ★ It also lists untracked code files, which **no patch can carry** — a file
+> that was never `git add`ed is invisible to `git diff` and simply will not reach a reader.
+
 | repo | commit | modified files |
 |---|---|---|
-| `pipeline-momasplat` | `b1ba310` | **14** |
-| `3dmoma-action-generation` | `45fac57` | **22** |
-| `Fastvggt` | `87339af` | **5** |
+| `pipeline-momasplat` | `b1ba310` | **19** |
+| `3dmoma-action-generation` | `45fac57` | **23** |
+| `Fastvggt` | `87339af` | **6** |
 | `vggt-object-reconstruction` | `9933182` | **3** |
 | `wild-gaussians` | `d397e3f` | **7** |
 | `epic-fields-code` | `349bc2a` | **2** |
 | `sam2-momasplat` | `c06f823` | **1** |
-| `object-gsplat` | `22040d6` | **1** |
+| `object-gsplat` | `22040d6` | **2** |
 | `BEHAVIOR-1K` | `88454bd0` | **1** |
+| `imitation` | `25218bf` | **4** — policy learning only |
 | `Grounded-SAM-2` | `b7a9c29` | — |
 | `curobo_src` | `cbaf7d3` | — |
 | `fused-ssim` | `a7c48d6` | — |

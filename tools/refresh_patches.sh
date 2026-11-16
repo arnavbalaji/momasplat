@@ -26,8 +26,13 @@ for r in $REPOS; do
     if [ ! -f "$p" ]; then
       printf 'STALE   %-30s no patch file, but the tree is modified\n' "$r"; rc=1; continue
     fi
-    # A patch that reverses cleanly against the working tree is exactly that tree's diff.
-    if (cd "$HERE/third_party/$r" && git apply --check --reverse "$p" >/dev/null 2>&1); then
+    # ★ DO NOT TEST THIS WITH `git apply --reverse` (fixed 2026-11-09). The old comment here
+    #   claimed "a patch that reverses cleanly against the working tree is exactly that tree's
+    #   diff". IT IS NOT. Reverse-apply only checks the hunks the patch ALREADY HAS, so a patch
+    #   that is missing an entire later edit still reverses cleanly and reports OK. Compare the
+    #   patch against a freshly generated diff instead -- that is exact, and it is the same
+    #   command the write branch below uses, so the two cannot disagree.
+    if (cd "$HERE/third_party/$r" && git diff | diff -q - "$p" >/dev/null 2>&1); then
       n=$(grep -c '^diff --git' "$p"); total=$((total+n))
       printf 'OK      %-30s %3d files\n' "$r" "$n"
     else
@@ -42,5 +47,30 @@ for r in $REPOS; do
 done
 echo "---"
 echo "$total modified files across $(echo "$REPOS" | grep -c .) repositories"
+
+# ★ UNTRACKED FILES ARE INVISIBLE TO EVERY CHECK ABOVE, AND THAT IS THE BIGGER HOLE.
+#   `git diff` reports modifications to TRACKED files only, so a file that was never `git add`ed
+#   cannot appear in a patch and cannot be flagged as stale -- the release simply ships without
+#   it. Found 2026-11-09: `processing_utils/episode_qc.py` (the whole episode QC, referenced in
+#   five places) and `object-gsplat/examples/datasets/__init__.py` were both in this state.
+#   Fix an entry here with `git add -N <file>` in that repo, which makes `git diff` include it.
+untracked_total=0
+for d in "$HERE"/third_party/*/; do
+  r=$(basename "$d")
+  [ -e "$d/.git" ] || continue
+  u=$(cd "$d" && git ls-files --others --exclude-standard 2>/dev/null \
+        | grep -E '\.(py|sh)$' | grep -vE '\.bak|__pycache__|/logs/|scratch' )
+  n=$(echo "$u" | grep -c .)
+  if [ "$n" -gt 0 ]; then
+    untracked_total=$((untracked_total+n))
+    printf 'UNTRACKED %-28s %3d code file(s) NO patch can carry:\n' "$r" "$n"
+    echo "$u" | sed 's/^/            /'
+  fi
+done
+if [ "$untracked_total" -gt 0 ]; then
+  echo "---"
+  echo "$untracked_total untracked code file(s). If the release needs one, \`git add -N\` it"
+  echo "in its repo so \`git diff\` -- and therefore the patch -- can see it."
+fi
 [ "$rc" != 0 ] && echo "SOME PATCHES ARE STALE. docs/MODIFICATIONS.md quotes the file count; update it too."
 exit $rc

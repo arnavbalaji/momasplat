@@ -57,10 +57,21 @@ def _pose_gap(mask_dir, frames_pose_dir, fracs):
         if obj is None or npx < 200:
             continue
         ys, xs = np.nonzero(obj)
+        ocy, ocx = float(ys.mean()), float(xs.mean())
         d = cv2.distanceTransform(1 - rob, cv2.DIST_L2, 3)
-        # Carry the robot coverage: the gap is the distance to the nearest robot pixel, which
-        # goes to zero for any object position once the arm fills the frame.
-        out.append((float(d[int(ys.mean()), int(xs.mean())]), npx, float(rob.mean())))
+        # The SIGNED VERTICAL offset to the nearest robot pixel, which the unsigned gap above
+        # cannot express. Negative means the robot sits ABOVE the object -- the "gripper floats
+        # over the cap" defect. Calibrated on four poses that were looked at, same run:
+        #     origin   gap  6.7  vertical  +6.2     good
+        #     -2.8 deg gap 54.3  vertical  +4.1     good
+        #    +12.2 deg gap 34.1  vertical -33.4     BROKEN
+        #    +15.1 deg gap 29.8  vertical -20.0     BROKEN
+        # Note the gap RANKS THESE BACKWARDS -- the good -2.8 deg pose has the largest gap of
+        # the four. The sign of the vertical offset separates them cleanly where the gap does
+        # not, which is the same degeneracy that made this check pass broken poses before.
+        ry, rx = np.nonzero(rob)
+        dy = float(ry[int(np.argmin(np.hypot(rx - ocx, ry - ocy)))] - ocy)
+        out.append((float(d[int(ocy), int(ocx)]), npx, float(rob.mean()), dy))
     return out or None
 
 
@@ -148,9 +159,10 @@ def run(run_dir: str) -> int:
         if not g:
             continue
         yaw = 0.0 if lab == "0_0_0_0" else np.degrees(float(tail))
-        results.append((yaw, float(np.mean([x for x, _, _ in g])),
-                        int(np.mean([n for _, n, _ in g])), lab,
-                        float(np.mean([c for _, _, c in g]))))
+        results.append((yaw, float(np.mean([x for x, _, _, _ in g])),
+                        int(np.mean([n for _, n, _, _ in g])), lab,
+                        float(np.mean([c for _, _, c, _ in g])),
+                        float(np.median([v for _, _, _, v in g]))))
     if not results:
         # Name the usual cause rather than just reporting no object: the run had
         # `save_frames: false`, so the object layer this reads was never written.
@@ -196,7 +208,7 @@ def run(run_dir: str) -> int:
     # looked at: good 0.91/0.95/1.00x, broken 1.68/2.21/2.72x. Above it the honest answer is
     # that the check cannot judge the pose, not that the pose is fine.
     cov0 = None
-    for yaw, gap, npx, lab, cov in results:
+    for yaw, gap, npx, lab, cov, _dy in results:
         if abs(yaw) < 1e-6:
             cov0 = cov
     # Appearance first: if the origin does not look like the recording then nothing below
@@ -222,10 +234,11 @@ def run(run_dir: str) -> int:
             print("              LOOK at a frame before trusting the table below.")
 
     print(f"\n{'rendered yaw':>13} {'object px':>10} {'gap px':>8} {'gap/radius':>11} "
-          f"{'robot cov':>10}   verdict")
+          f"{'vert px':>9} {'robot cov':>10}   verdict")
     bad = 0
     degen = 0
-    for yaw, gap, npx, lab, cov in sorted(results, key=lambda r: abs(r[0])):
+    high = 0
+    for yaw, gap, npx, lab, cov, dy in sorted(results, key=lambda r: abs(r[0])):
         rad = float(np.sqrt(npx / np.pi))
         frac = gap / rad if rad > 0 else float("inf")
         rel = (cov / cov0) if cov0 else None
@@ -239,12 +252,24 @@ def run(run_dir: str) -> int:
         elif rel is not None and rel > 1.4:
             v = "CANNOT JUDGE -- the arm fills the frame; look at it"
             degen += 1
+        elif dy < -12.0:
+            # The gripper is ABOVE the object. Calibrated on looked-at poses: good +4 to +6,
+            # broken -20 to -33. The unsigned gap ranks these BACKWARDS, so this catches what
+            # it cannot.
+            v = "GRIPPER ABOVE THE OBJECT -- look at it"
+            high += 1
         elif frac <= 1.0:
             v = "coherent" if frac <= 0.5 else "marginal -- look at it"
         else:
             v = "DECOUPLED -- the gripper is off the object"
             bad += 1
-        print(f"{yaw:>12.1f}° {npx:>10} {gap:>8.0f} {frac:>11.2f} {covs:>10}   {v}")
+        print(f"{yaw:>12.1f}° {npx:>10} {gap:>8.0f} {frac:>11.2f} {dy:>+9.1f} {covs:>10}   {v}")
+    if high:
+        print(f"\n[momasplat] {high} pose(s) render the nearest robot pixel ABOVE the object's "
+              "centre.\n            That is the 'gripper floats over the cap' defect: on this "
+              "capture it was a\n            head-tilt calibration error (`head2_calib_deg`). "
+              "Good poses measure +4 to +6 px\n            here and broken ones -20 to -33; the "
+              "unsigned gap does NOT separate them.")
     if degen:
         print(f"\n[momasplat] {degen} pose(s) render the arm over {1.4:.1f}x as much of the frame "
               "as the origin does.\n            The camera has moved INTO the arm, so the gap "
@@ -255,7 +280,7 @@ def run(run_dir: str) -> int:
     # sharply against the origin so it is not read as a clean pass.
     if ref is not None and origin:
         n0 = origin[0][2]
-        for yaw, gap, npx, lab, _cov in results:
+        for yaw, gap, npx, lab, _cov, _dy in results:
             if abs(yaw) > 1e-6 and n0 and npx < 0.55 * n0:
                 print(f"\n[momasplat] NOTE: at {yaw:+.1f}° the object is only {100*npx/n0:.0f}% of "
                       "its origin size -- the arm may be occluding it. A hidden object scores a\n"

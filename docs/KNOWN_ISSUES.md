@@ -418,6 +418,164 @@ Before trusting a shared helper on real data, grep it for `v20_processed` and ot
 Watch for defaults of the form `os.environ.get("X", "<a sim path>")` — they look configurable
 and behave as hardcoded.
 
+## Checking that the gripper is on the object, not above it
+
+`verify`'s headline number is the distance from the rendered object's centroid to the nearest
+robot pixel. **That number cannot tell you whether the gripper is above the object**, and on a
+run containing both good and broken poses it ranks them backwards:
+
+| pose | gap px | **vertical px** |
+|---|---|---|
+| origin (good) | 6.7 | **+6.2** |
+| −2.8° (good) | 54.3 | **+4.1** |
+| +12.2° (**broken**) | 34.1 | **−33.4** |
+| +15.1° (**broken**) | 29.8 | **−20.0** |
+
+The good −2.8° pose has the *largest* gap of the four. The **signed vertical offset** separates
+them: negative means the nearest robot pixel is above the object's centroid — the gripper
+floating over the cap — and positive means the fingers wrap under it. Good poses measure +4 to
++23 here, broken ones −20 to −119. The magnitude moves with the pose; the sign does not.
+
+`verify` now prints this as the `vert px` column and flags anything below −12 px with
+"GRIPPER ABOVE THE OBJECT — look at it".
+
+> On this capture the underlying defect was a **+7.33° head-tilt calibration error**, not an arm
+> problem — fitted on 4 frames and tested on 79 held out, projection error 231 px → 41 px. It is
+> corrected by `head2_calib_deg` in the domain config. The vertical column is how you confirm
+> that stayed fixed; it is not a second fix.
+
+This is the fourth measure in this project that improved as the output got worse — the
+arm-visibility gate, a colour detector, the coverage-degenerate gap, and now the gap again on a
+different axis. **Calibrate any new gate on a known-good *and* a known-bad case from the same
+run before trusting it.**
+
+## The scene and object stages want opposite inputs
+
+Both stages read the same reconstruction tree, but they want different amounts of it, and the
+object stage is the one that suffers if you give it everything.
+
+**The scene is better with more footage.** Going from 344 images to 1895 took eval PSNR from
+20.58 to 23.28, and the metric scale then agreed to 3.2% across all 15 navigation clips.
+
+**The object is worse with more demos**, for a reason that is easy to miss: the object splat
+trains on *the same frame set the 6.3 bridge aligns with*
+(`run_object_gsplat.py --rgb <filtered_obj>/images`). Pooling navigation clips to help the
+bridge therefore also fills the object's training set with distant views. Measured on a
+17-demo sim staging:
+
+| | frames submitted to VGGT | |
+|---|---|---|
+| the two manipulation demos | 53 | close-up, the views that matter |
+| 15 pooled navigation clips | 169 | **67%**, object small and far |
+
+Two thirds of the object's training views were distant. The resulting model is diffuse: it
+renders as coloured speckle, and silhouette IoU against the recorded mask came out **0.482**
+against **0.759** for the same demo in a 4-demo staging. A distance-based floater prune removed
+only 0.3% of it, so the halo *is* the model rather than contamination — the cure is better
+frames, not filtering.
+
+**Measured outcome of that fix** (same tree, same demo, only the config line changed): the
+frame set went 253 -> 70 with all 53 close-ups kept and all 169 distant views dropped, and
+placement IoU went **0.482 -> 0.632**. The model's long axis came down from 73.7 deg off the
+scene vertical to 19.7 deg, and the aligned object measured 5.25% of the scene (a graspable
+object should be a few percent; 0.13% is the flagged-bad case).
+
+It did **not** reach the 0.759 a 4-demo staging gives on the same demo. Beyond 2 core radii the
+model holds **0.00%** of its Gaussians and the full cloud is **0.98x** the core's extent, so
+there are no outliers to prune — the softness is the reconstruction itself.
+
+### The remaining gap is viewpoint coverage, and it is a staging choice
+
+Three nav stagings were measured on that tree — pooled (0.482), off (0.632), pooled-and-capped
+(0.505) — and none reached 0.759. The reason is not the navigation frames at all, and it is
+worth stating plainly because it is the single biggest quality lever in the object stage:
+
+**`iou_stationary` caps each demo at roughly 13–25 usable frames, because the base is parked
+during manipulation.** Consecutive frames are near-duplicates (IoU 0.97–1.00) and are correctly
+dropped. So the object's frame count scales with the **number of demos staged**, and its angular
+baseline scales with the number of **viewpoints** those demos sit at. You cannot buy either by
+adding frames from one demo, and that is why a parked-base capture looks deceptively exhausted.
+
+Measured against the object model this project actually ships (which is on disk, and whose frame
+selection can be read back):
+
+| staging | manipulation demos | object frames | registered cameras | view angle at the object |
+|---|---|---|---|---|
+| shipped sim model | **9**, spanning 3 viewpoints | 271 | **266** | **33.1 deg** |
+| 17-demo tree above | 2, both one viewpoint | 70 | 70 | 22.0 deg |
+| 4-demo tree | 2, both one viewpoint | 108 | 78 | 17.3 deg |
+
+The shipped model samples manipulation demos at a **stride of 10 across every viewpoint** (three
+per viewpoint), plus the navigation demos for scale. The two test trees happened to stage two
+demos from the *same* viewpoint, which is the whole of that 33.1-vs-22.0 degree gap.
+
+**What to set.** Stage manipulation demos **across viewpoints**, at a stride of about 10, rather
+than a handful of adjacent ones. Nine demos over three viewpoints is the configuration behind the
+shipped model. Adjacent demos are nearly the same camera and cost reconstruction time without
+buying baseline.
+
+> This is the correction of a conclusion an earlier version of this document drew. It said
+> "closer capture frames are the only lever left", on the strength of three nav-staging
+> experiments. The capture contains 90 manipulation demos across 3 viewpoints; the trees under
+> test staged 2 from 1. A measurement that holds the wrong variable fixed is not a limit of the
+> data.
+
+Note that adding demos **shifts every global frame index**, because the merged frame sequence is
+padded per demo. The scene COLMAP's image names and the splat trained on them therefore go stale,
+so changing object staging on an existing tree means re-running the scene stage too (~8 h for the
+splat) — not just the object stage (~40 min). Decide the staging before the first scene run.
+Do **not** try to patch it in place with `--force --step prep`: that also clears
+`il_frames_padded`, which holds the segmentation products the object stage consumes.
+
+**What to set.** Turn clip pooling off (`nav_all_clips: false`) and leave
+`nav_from_man_approach: true`. A manipulation demo's own driving approach is better bridge data
+anyway — a moving camera watching a static object, in the same episode, already posed by the
+scene model. On that staging the scene COLMAP registered 50 frames of one demo's approach and
+49 of the other's, against the 4 shared cameras `estimate_sim3_from_cameras.py` requires. The
+frame set went 253 -> 70 with all 53 close-ups kept and every distant view dropped.
+
+> Check this before training, not after: list `filtered_obj_*/images/` and count how many frames
+> fall inside each demo's window. It costs seconds and the object stage costs hours.
+
+## Running this on a shared machine
+
+Two things will make you unpopular, and neither is obvious.
+
+**Swap, not RAM, is usually the scarce resource.** A machine with 1 TB of RAM may have only
+7 GB of swap shared by every user, so one process swapping 4 GB has taken most of it and
+everyone's jobs stall. Watch swap per process (`VmSwap` in `/proc/<pid>/status`), not just RSS.
+
+**A lazy loader indexed inside a loop can cost hundreds of gigabytes.** This one is worth
+stating because it looks harmless:
+
+```python
+S = np.load("poses.npz")
+d = {int(f): S["camtoworld"][i] for i, f in enumerate(S["frame_indices"])}   # 269 GB
+```
+
+`S[key]` on an `.npz` decompresses the **whole array on every access**, and `[i]` is a *view*
+that keeps that entire copy alive. With 45852 entries that retains 45852 x 5.9 MB. Hoisting the
+member access out of the comprehension took one script from **94 GiB to 94 MB** with an
+identical result:
+
+```python
+C, F = S["camtoworld"], S["frame_indices"]
+d = {int(f): C[i] for i, f in enumerate(F)}
+```
+
+**Capping memory may not work the way you expect.** On a cgroup v1 host
+`systemd-run --user --scope -p MemoryMax=...` applies no limit and exits 0 — verified by
+allocating 3 GB under a 1 GB cap and not being killed. Check with
+`stat -fc %T /sys/fs/cgroup` (`cgroup2fs` means v2 and the cap works; `tmpfs` means v1 and it
+does not). For CPU-only Python, `resource.setrlimit(RLIMIT_DATA, ...)` does work, but only if
+you import numpy *first* so OpenBLAS can reserve its thread pools — set it earlier and even a
+200 MB allocation fails. CUDA jobs cannot be capped this way at all.
+
+**The pipeline's own CPU caps:** `MOMASPLAT_NUM_THREADS` limits generation (one lane will
+otherwise take ~28 of 64 cores) and `COLMAP_NUM_THREADS` limits COLMAP (which will otherwise
+use 57 of 64). `nice` does not substitute for either — it reorders access, it does not stop you
+taking the cores.
+
 ## Unverified / provisional
 
 - **The scene has no single metric scale.** `SCENE_UNITS_PER_METRE` was a guess (9.71); measured

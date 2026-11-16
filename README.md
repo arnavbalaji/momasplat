@@ -22,11 +22,18 @@ cd momasplat
 conda activate momasplat_gen
 ```
 
+> **A fresh clone has no `third_party/`.** The thirteen upstream repositories are not yet
+> submodules, so what you just cloned is the CLI, the configs, the patches and the docs — not
+> the pipeline code they drive. Both environments below install *from* `third_party/`, so
+> populate it first: [INSTALL.md §0](INSTALL.md) says how, and
+> [docs/GIT_SETUP.md](docs/GIT_SETUP.md) lists every repository with its upstream URL and the
+> exact commit to check out.
+
 The second environment does come from a file:
 
 ```bash
 conda env create -f env/environment-il.yml        # momasplat_il
-pip install -e third_party/imitation
+pip install -e third_party/imitation              # needs third_party/ -- see the note above
 ```
 
 Check the first one worked:
@@ -86,6 +93,7 @@ python scripts/status.py --recon scratch_real    # a reconstruction, where the h
 ## Documentation
 
 - [INSTALL.md](INSTALL.md) — the two environments, step by step
+- [docs/SECOND_MACHINE.md](docs/SECOND_MACHINE.md) — running on a machine that cannot install Isaac Sim; what works there and what does not
 - [docs/PIPELINE.md](docs/PIPELINE.md) — every stage, every flag, configuration, troubleshooting
 - [docs/REVIEWING.md](docs/REVIEWING.md) — how to check this pipeline rather than take our word for it
 - [docs/DEVIATIONS.md](docs/DEVIATIONS.md) — where the code differs from the paper, and why

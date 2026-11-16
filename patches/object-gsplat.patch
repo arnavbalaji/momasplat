@@ -1,3 +1,6 @@
+diff --git a/examples/datasets/__init__.py b/examples/datasets/__init__.py
+new file mode 100644
+index 0000000..e69de29
 diff --git a/examples/datasets/colmap.py b/examples/datasets/colmap.py
 index c1ce65f..2860a0d 100644
 --- a/examples/datasets/colmap.py

@@ -59,8 +59,22 @@ def _frames_from_h5(path: str):
 
 
 def h5_to_mp4(h5_path: str, out_path: str, fps: int = 30) -> str | None:
-    """Write the composited demo in `h5_path` to `out_path` as H.264."""
+    """Write the composited demo in `h5_path` to `out_path` as H.264.
+
+    An episode that is still being written cannot be opened, and the raw h5py error for that
+    ("unable to lock file" / "bad object header version number") names neither the cause nor
+    the cure. Say which it is and keep going with the other episodes.
+    """
     import h5py
+    try:
+        _probe = h5py.File(h5_path, "r")
+        _probe.close()
+    except (BlockingIOError, OSError) as e:
+        print(f"[momasplat]   {os.path.basename(h5_path)}: cannot open -- {type(e).__name__}. "
+              "This usually means the generation run is STILL WRITING it. Wait for the run to "
+              "exit and re-run `video`; a killed run can also leave one corrupt, in which case "
+              "delete that file and regenerate the pose.")
+        return None
     with h5py.File(h5_path, "r") as f:
         if "obs" not in f or "tiago_head_image" not in f["obs"]:
             print(f"[momasplat]   {os.path.basename(h5_path)}: no obs/tiago_head_image, skipped")

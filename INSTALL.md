@@ -7,6 +7,29 @@ That single environment is the point. The working configs used to name **four** 
 for reconstruction alone — `colmap_env`, `nerf_env`, `gsam_env`, `sam2_env` — plus a fifth for the
 object filter, and getting a stage to run meant knowing which one it wanted.
 
+## 0. First: you need `third_party/`
+
+**Every step below installs from `third_party/<repo>`, and a fresh clone of this repository does
+not contain it.** The thirteen upstream repositories are not yet wired in as submodules, so if
+you cloned from GitHub you have the CLI, the configs, the patches and the docs, but none of the
+pipeline code they drive. Step 3 will fail with "no such directory".
+
+Until the submodules land, `third_party/` has to be provided one of two ways:
+
+- **On the machine this was developed on**, it already exists as symlinks to the working copies.
+  Nothing to do.
+- **Anywhere else**, clone the thirteen repositories yourself and apply our changes from
+  `patches/`. They are listed with their upstream origins and the exact commits in
+  [docs/GIT_SETUP.md](docs/GIT_SETUP.md), which also has the recipe for turning them into
+  submodules properly.
+
+**Do not skip the patches.** They are 68 modified files across 10 repositories, and many are the
+difference between a stage running and a stage not running at all — see
+[docs/MODIFICATIONS.md](docs/MODIFICATIONS.md). Installing the upstream repositories unpatched
+gives you a pipeline that fails in confusing places.
+
+---
+
 - **Python** 3.10
 - **PyTorch** 2.6.0+cu124
 - **GPU** one CUDA card; an IK lane holds ~19 GB, so a 48 GB card fits two
@@ -30,6 +53,11 @@ python -c "import omnigibson, torch; print(torch.__version__, torch.cuda.is_avai
 
 > Isaac Sim will not install on every machine. If you are choosing hardware, settle this first —
 > everything else here is easy by comparison.
+>
+> **If you cannot install Isaac on this machine, you do not have to stop.** Isaac is needed by
+> exactly one step — the IK inside generation. Every reconstruction stage runs without it, which
+> is the slow, GPU-hungry half. [docs/SECOND_MACHINE.md](docs/SECOND_MACHINE.md) has the
+> environment recipe that skips this section and a table of what runs where.
 
 ---
 
@@ -228,8 +256,18 @@ Then run one small thing end to end before trusting a batch — a few demos thro
 
 ## Known-bad things that are fine
 
-- **`open3d` is GLIBC-broken in this environment.** It was broken in the original environment
-  too, and nothing in this pipeline imports it. Ignore it.
+- **`open3d` is GLIBC-broken in this environment, and it IS imported.** Its `libudev.so.1`
+  wants GLIBC 2.34 and this host has 2.31. `Fastvggt/vggt/utils/eval_utils.py` imports it at
+  module level and `eval_custom_colmap.py` imports that module, so a broken open3d takes the
+  whole object step down with `OSError: ... GLIBC_2.34 not found`.
+
+  It is survivable because the import is guarded with `except Exception` and the two functions
+  that need it (`compute_chamfer_distance`, `load_gt_pointcloud`) raise a clear message instead
+  — both are ground-truth scoring, no part of reconstruction. So you can ignore an open3d
+  warning, but not an open3d *crash*: if the object step dies on GLIBC, check that guard.
+
+  > A plain `except ImportError` does **not** protect against this. A failing `dlopen` raises
+  > `OSError`. Catch `Exception` whenever an import pulls in a native library.
 - **Isaac segfaults at teardown** after the last pose of a generation run. The frames are already
   on disk; the run succeeded.
 

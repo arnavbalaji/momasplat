@@ -1,0 +1,65 @@
+# SIM, against the from-scratch tree built with the CORRECTED OBJECT STAGING (runs/scratch_sim_v2).
+#
+#   bin/momasplat reconstruct  --domain scratch_sim_v2 --step all --assume-verified
+#   bin/momasplat bridge       --domain sim --variant sim_scratch_v2 --demo demo_8 --offset 0 --scale 8.3523
+#   bin/momasplat object-poses --domain sim --variant sim_scratch_v2 --demo demo_8
+#   bin/momasplat generate     --domain sim --variant sim_scratch_v2 --demo demo_8 --samples 3
+#
+# ★ WHY THIS TREE EXISTS, AND IT IS THE RELEASE'S STAGING LESSON.
+#   The earlier scratch trees staged TWO manipulation demos (demo_8, demo_12) -- which sit at the
+#   SAME camera position, so they are one viewpoint -- and their object models came out at 70-108
+#   frames / 17-22 deg of angular baseline against the shipped model's 271 / 33.1 deg. I wrote in
+#   CLAUDE.md three times that the capture "did not contain more views of the bottle". It does:
+#   all 90 manipulation demos are in newest_dataset/V20_src. `iou_stationary` caps each PARKED
+#   demo at ~13-25 usable object frames, so object frames scale with the NUMBER OF DEMOS and the
+#   angular baseline scales with the number of VIEWPOINTS they sit at.
+#   This tree stages 10 manipulation demos across ALL THREE viewpoints (0,8,10,20 / 30,40,50 /
+#   60,70,80) plus 15 nav clips. MEASURED RESULT: 259 frames submitted, **248 BA-registered**
+#   against 70 and 108 before -- i.e. the staging, not the capture, was the constraint.
+#   ⇒ A reader who stages 2 demos gets the poor model and blames the pipeline. Stage manipulation
+#     demos ACROSS VIEWPOINTS, stride ~10.
+
+# --- what the data is; the flags follow the SCENE RECONSTRUCTION, not the domain name ----------
+metric_cam: true
+
+# MEASURED on this tree by fitting COLMAP -> world from 484 NAV-PREFIX cameras against the
+# simulator's own recorded obs/cam_pose (Umeyama, mean residual 13.2 cm over a room-scale fit).
+# Cross-check: the full-capture tree's 15 nav clips independently agree at 8.424-8.698 u/m.
+scene_units_per_metre: 8.3523
+
+# The scene vertical, as world +Z expressed in COLMAP axes via that same Sim(3).
+# ★ NOT the SVD plane normal of the camera cloud. On this tree that cloud is NOT thin (3rd
+#   singular-value ratio 0.187 against the full tree's 0.016), so the usual "smallest right
+#   singular direction" shortcut is not obviously safe here. The two answers happen to agree to
+#   **1.79 deg**, which is why this value is trustworthy -- but the Sim(3) one is used because it
+#   also fixes the SIGN, which an SVD cannot.
+scene_up: [0.799815, 0.236504, -0.551690]
+
+# --- scene ------------------------------------------------------------------------------------
+scene_checkpoint: ${root}/runs/scratch_sim_v2/processed/gsplat_scene/checkpoint-50000
+scene_colmap_dir: ${root}/runs/scratch_sim_v2/processed/scene_colmap/colmap
+scene_images_dir: ${root}/runs/scratch_sim_v2/processed/shared_frames_merged
+scene_poses:      ${root}/runs/scratch_sim_v2/processed/scene_poses_full_demo_8.npz
+
+# --- object -----------------------------------------------------------------------------------
+object_sources:
+  - object_ckpt:     ${root}/runs/scratch_sim_v2/processed/object_gsplat_results_iou_0.5_obj_0_/ckpts/ckpt_59999_rank0.pt
+    object_data_dir: ${root}/runs/scratch_sim_v2/processed/filtered_obj_0_all_0.5
+    object_poses:    ${root}/runs/obj_poses_anchorfree_sim_scratch_v2_demo_8.npz
+
+# --- source demos / frame ranges ---------------------------------------------------------------
+h5_demo_dir:       ${root}/runs/scratch_sim_v2/raw
+source_h5_dir:     ${root}/runs/scratch_sim_v2/raw
+start_stop_json:   ${root}/runs/scratch_sim_v2/processed/global_start_end_frames.json
+ik_start_end_json: ${root}/runs/scratch_sim_v2/processed/start_end_frames.json
+intrinsics_json:   ${root}/runs/scratch_sim_v2/processed/intrinsics.json
+il_frames_dir:     ${root}/runs/scratch_sim_v2/processed/il_frames_padded
+sim3_json:         ${root}/runs/sim3_sim_scratch_v2_demo_8.json
+cam_offset_json:   null
+
+# Tuned on the earlier scratch tree: base.yaml's 0.22 / 15 deg is the REAL capture's envelope and
+# yields UNREACH on every draw here; 0.08 / 8 deg gives 3 of 3 REACH.
+uniform_range: 0.08
+yaw_clip_deg: 8
+
+default_demo: demo_8

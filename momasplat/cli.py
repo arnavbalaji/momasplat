@@ -48,6 +48,25 @@ def _gen(args):
               "`ls` its directory and point `scene_checkpoint` at the newest)")
         return 2
 
+    # ★ A SCENE SPLAT CAN EXIST, PASS EVERY OTHER GATE, AND STILL RENDER BLACK. Checkpoints
+    #   taken while densification is still running land immediately after an opacity reset,
+    #   before the model regrows, so their maximum alpha is ~2%. Measured 2026-11-09: 45 of the
+    #   77 scene checkpoints on this box are collapsed, i.e. this is the COMMON case. `verify`
+    #   cannot see it -- it measures the distance from the rendered object to the nearest robot
+    #   pixel and is blind to appearance -- so a full run once completed, passed everything and
+    #   produced unusable video. Refuse before spending the GPU hours, not after.
+    dead_splat, splat_msg = _splat_health(cfg.get("scene_checkpoint"))
+    if dead_splat:
+        print(f"[momasplat] ERROR: {splat_msg}")
+        print("[momasplat] point `scene_checkpoint` at a checkpoint at or after "
+              "`densify_until_iter`")
+        print("[momasplat] (35000 with the shipped schedule; 50000 is the safe default). "
+              "The iteration")
+        print("[momasplat] number does not transfer between runs -- check, do not assume.")
+        return 2
+    if splat_msg:
+        print(f"[momasplat] {splat_msg}")
+
     # The object-pose npz covers only the demos VGGT actually registered. Asking for an
     # uncovered demo otherwise prints one quiet line and exits 0 having produced nothing.
     bad = _uncovered(cfg)
@@ -72,11 +91,21 @@ def _gen(args):
                   f"{cfg.get('delta_scale')} -- the bridge measured it.")
             cfg["delta_scale"] = float(_ds)
 
-    path = config.write(cfg)
+    # A DRY RUN MUST NOT WRITE. This used to call config.write() unconditionally, ~70 lines
+    # above the --dry-run check, so `generate --dry-run` dropped a resolved config into the run
+    # directory -- and because the path is derived from the run name, a dry run of a demo that
+    # was ALREADY GENERATING overwrote the live run's config.yaml underneath it. Measured
+    # 2026-11-02: a dry run at 17:24 replaced a 16:24 run's config, reverting the two sampling
+    # keys that run had been launched with.
+    if args.dry_run:
+        path = cfg["ik_unified_config"]
+    else:
+        path = config.write(cfg)
 
     print(f"[momasplat] domain={cfg['domain']}  demo={cfg['demo_names'][0]}  "
           f"samples={cfg['num_samples']}  gpu={cfg['gsplat_cuda_device']}")
-    print(f"[momasplat] resolved config -> {path}")
+    print(f"[momasplat] resolved config -> {path}"
+          + ("  (NOT written -- dry run)" if args.dry_run else ""))
     print(f"[momasplat] outputs         -> {cfg['out_dir']}")
     env = dict(os.environ)
     # episode_qc.py otherwise defaults this to a hardcoded sim path and uses it to decide
@@ -175,6 +204,14 @@ def _cam_offset_from_fk(cfg):
     except Exception as e:
         print(f"[momasplat] (head_fk camera offset unavailable: {e})")
         return None
+
+
+def _splat_health(ck):
+    """(dead, message) for the configured scene checkpoint. Never raises; see splat_health."""
+    if not ck:
+        return False, None
+    from .splat_health import describe
+    return describe(ck)
 
 
 def _missing_inputs(cfg) -> list[tuple[str, str]]:
@@ -323,7 +360,31 @@ def _demos(args):
     rows.sort(reverse=True)
     label = f"{args.domain} --variant {_v}" if _v else args.domain
     print(f"\n  {label}: {len(rows)} of {len(rng)} demos have object poses")
-    print(f"  source: {os.path.basename(posefile)}\n")
+    # Say at the point of use whether this trajectory came out of the pipeline. `object-poses`
+    # writes `obj_poses_anchorfree_<domain>[_<variant>]_<demo>.npz`; anything else was authored
+    # some other way, and on the real capture that is a hand-fitted file -- the last remaining
+    # hack in the release. It is disclosed in docs/DEVIATIONS.md, but a reader meets the
+    # filename here first and has no way to tell the two apart by looking at it.
+    _base = os.path.basename(posefile)
+    print(f"  source: {_base}")
+    if not _base.startswith("obj_poses_anchorfree_"):
+        # Be specific about WHICH kind of non-pipeline file this is. Saying "hand-fitted" about
+        # the sim trajectory would be false -- it is anchor-free and legitimate, just written by
+        # an older script. A warning that says the wrong thing is worse than no warning.
+        _hand = "_sat" in _base or _base.endswith(".bak")
+        _var = "real_scratch" if args.domain == "real" else "sim_scratch_full"
+        print(f"  \u2192 not written by `object-poses`, which produces "
+              f"obj_poses_anchorfree_<domain>_<demo>.npz.")
+        if _hand:
+            print("    This one is HAND-FITTED -- the last remaining hack in the release.")
+        else:
+            print("    This one is anchor-free and legitimate, but produced by an earlier "
+                  "script rather")
+            print("    than by the shipped command, so it is not reproducible from the CLI "
+                  "alone.")
+        print(f"    For a chain with only pipeline output, use `--variant {_var}`. "
+              "See docs/DEVIATIONS.md.")
+    print()
     for frac, n, d in rows[:25]:
         print(f"    {d:14s} {n:5d} frames  {frac*100:5.1f}% covered")
     if len(rows) > 25:

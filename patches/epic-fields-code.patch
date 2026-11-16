@@ -1,8 +1,8 @@
 diff --git a/demo/reconstruct_sparse.sh b/demo/reconstruct_sparse.sh
-index 45ba6ab..e75c00b 100755
+index 45ba6ab..8f9e81a 100755
 --- a/demo/reconstruct_sparse.sh
 +++ b/demo/reconstruct_sparse.sh
-@@ -13,28 +13,90 @@ SPARSE_DIR=${OUT_DIR}/sparse
+@@ -13,28 +13,136 @@ SPARSE_DIR=${OUT_DIR}/sparse
  
  mkdir -p ${OUT_DIR}
  mkdir -p ${SPARSE_DIR}
@@ -26,6 +26,51 @@ index 45ba6ab..e75c00b 100755
 +echo "[colmap] num_threads=${COLMAP_NUM_THREADS} (+ OMP/BLAS pools; COLMAP_NUM_THREADS=-1 = all cores)"
      # --ImageReader.camera_model $CAMERA_MODEL \
  
++# ★★★★★ OBJECT MASKING AT FEATURE EXTRACTION (2026-11-03). THE GHOST-OBJECT FIX.
++#   The user reported "an artifact in the scene splat where the object is supposed to be when
++#   the robot picks it up" -- a GHOST BOTTLE left on the table after the real one is lifted.
++#   MEASURED on the shipped real tree: 38797 of 298856 triangulated observations (12.98%) land
++#   where the object mask is BLACK, against the ~3.4% of frame area the object occupies, i.e.
++#   it is 3.8x OVER-represented (it is the highest-contrast thing on a plain table, so SIFT
++#   loves it).
++#   ⇒ THE MECHANISM: COLMAP seeds ~13% of its points on the object -> the splat initialises
++#     Gaussians there -> `sampling_masks_path` then excludes exactly those pixels from the LOSS,
++#     so those Gaussians are NEVER SUPERVISED and simply persist with whatever they were
++#     initialised to. **MASKING THE LOSS DOES NOT REMOVE GEOMETRY; IT ONLY STOPS CORRECTING IT.**
++#     A loss mask without a matching INIT mask is worse than no mask at all.
++#   COLMAP's convention: for image `000000.png` it reads `<mask_path>/000000.png.png` and
++#   extracts NO features where the mask is BLACK. run_scene_gsplat_with_gsam.py already builds
++#   exactly that symlink farm at <WORK_DIR>/masks and its own comment says it is there because
++#   "COLMAP feature_extractor reads masks from <colmap_out_path>/masks/" -- but nothing ever
++#   passed the flag, so the farm was built and read by nobody.
++#   ★ WHY THE FLAG IS HERE AND NOT IN two_stage_scene_colmap.py: that script has its own
++#     feature_extractor call and I patched it first, but THIS file is the one the scene step
++#     actually runs (run_scene_gsplat_with_gsam.py -> demo/reconstruct_sparse.sh). Same
++#     "the feature exists in the copy that is not running" trap this project keeps hitting.
++#   ★ COLMAP_OBJECT_MASKS=0 turns it off. Masking removes the most textured thing on the table,
++#     so if close-up manipulation frames stop registering, that is the first thing to try.
++MASK_DIR="$WORK_DIR/masks"
++MASK_ARGS=()
++if [ "${COLMAP_OBJECT_MASKS:-1}" = "1" ] && [ -d "$MASK_DIR" ]; then
++  N_MASKS=$(ls "$MASK_DIR" 2>/dev/null | wc -l)
++  if [ "$N_MASKS" -gt 0 ]; then
++    MASK_ARGS=(--ImageReader.mask_path "$MASK_DIR")
++    echo "[colmap] ★ object masking ON: $N_MASKS masks at $MASK_DIR"
++    echo "[colmap]   NO features will be extracted on the object, so COLMAP cannot seed points"
++    echo "[colmap]   on it and the splat cannot learn it as static scene content (no ghost)."
++  else
++    echo "[colmap] ★ $MASK_DIR EXISTS BUT IS EMPTY -- features WILL be extracted on the object."
++  fi
++elif [ "${COLMAP_OBJECT_MASKS:-1}" != "1" ]; then
++  echo "[colmap] ★ COLMAP_OBJECT_MASKS=0 -- object masking DISABLED by request. The scene splat"
++  echo "[colmap]   will likely learn a GHOST of the object. This is only correct if the capture"
++  echo "[colmap]   has no object to remove."
++else
++  echo "[colmap] ★ NO MASK DIR at $MASK_DIR -- features WILL be extracted on the object, so"
++  echo "[colmap]   COLMAP will seed points on it and the splat will learn it as static scene"
++  echo "[colmap]   content (a GHOST object). Expected only if this capture has no segmentation."
++fi
++
  #SIMPLE_PINHOLE
  $CONDA_PREFIX/bin/colmap feature_extractor    \
      --database_path ${DB_PATH} \
@@ -38,6 +83,7 @@ index 45ba6ab..e75c00b 100755
      --ImageReader.camera_model PINHOLE \
 -    --ImageReader.camera_params "1507.21, 1508.42, 960, 540"
 +    --ImageReader.camera_params "${COLMAP_CAM_PARAMS:-1507.21, 1508.42, 960, 540}" \
++    "${MASK_ARGS[@]}" \
 +    --FeatureExtraction.num_threads ${COLMAP_NUM_THREADS}
     # --ImageReader.camera_params "1354.6640625, 1352.59326171875, 301.4166259765625, 533.4563598632812"
  
@@ -96,7 +142,7 @@ index 45ba6ab..e75c00b 100755
  
  # $CONDA_PREFIX/bin/colmap exhaustive_matcher \
  #      --database_path ${DB_PATH} \
-@@ -43,6 +105,12 @@ $CONDA_PREFIX/bin/colmap sequential_matcher \
+@@ -43,6 +151,12 @@ $CONDA_PREFIX/bin/colmap sequential_matcher \
  #      --TwoViewGeometry.min_inlier_ratio 0.1 \
  #      --TwoViewGeometry.min_num_inliers 10 \
   
@@ -109,7 +155,7 @@ index 45ba6ab..e75c00b 100755
  $CONDA_PREFIX/bin/colmap mapper     \
      --database_path ${DB_PATH}     \
      --image_path $IMGS_DIR    \
-@@ -51,11 +119,13 @@ $CONDA_PREFIX/bin/colmap mapper     \
+@@ -51,11 +165,13 @@ $CONDA_PREFIX/bin/colmap mapper     \
      --Mapper.init_min_num_inliers 50 \
      --Mapper.init_min_tri_angle 2 \
      --Mapper.init_max_forward_motion 0.99 \

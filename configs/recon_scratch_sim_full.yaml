@@ -36,7 +36,22 @@ object: {}
 #   registered 2 of them, so the stage stopped at "Need at least 4 common camera poses. Got 2."
 #   Nav frames are exactly the ones where the bottle is small and distant, which is why the BA
 #   drops them -- the answer is to offer more of them, not to lower the bar.
-nav_all_clips: true
+# MEASURED 2026-11-01, and this is the whole reason the full-capture object model is a
+# diffuse smear while the 4-demo subset's is clean. The object splat TRAINS ON THE SAME
+# FRAME SET the 6.3 bridge aligns with (`run_object_gsplat.py --rgb <filtered_obj>/images`),
+# so pooling navigation clips does not merely help the bridge -- it fills the object's
+# training set with distant views. On this 17-demo staging that was:
+#     253 frames submitted to VGGT
+#       demo_8   27   demo_12  26      <- the close-up manipulation views
+#       15 nav clips       169 frames  <- 67%, bottle small and far
+# so two thirds of the object's training views were distant. Placement IoU came out 0.482
+# against the subset's 0.759 on the same demo, and it renders as coloured speckle.
+#
+# Turning this off is safe BECAUSE `nav_from_man_approach` is on below: the scene COLMAP
+# registers 50 frames of demo_8's own driving approach and 49 of demo_12's, against the 4
+# shared cameras `estimate_sim3_from_cameras.py` requires. Those are also better bridge
+# data -- same episode, static object, moving camera.
+nav_all_clips: false
 
 # ★ AND OFFER demo_8's AND demo_12's OWN DRIVING APPROACH TO THE 6.3 BRIDGE. With nav_e's clips
 #   alone the fit got 7 shared cameras over a 56-frame arc and 1 of 7 RANSAC inliers, which left

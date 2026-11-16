@@ -1,0 +1,74 @@
+# SIM reconstruction, STAGED ACROSS VIEWPOINTS. 10 manipulation demos + 15 nav clips.
+#
+# ★★★★★ WHY THIS EXISTS. The earlier scratch trees (recon_scratch_sim.yaml,
+#   recon_scratch_sim_full.yaml) both staged `demo_8` and `demo_12` as their only manipulation
+#   demos, and those two sit at the SAME camera position -- measured from obs/cam_pose,
+#   (0.931, 0.749) for both. So every from-scratch object model this project built saw the
+#   bottle from ONE bearing, and came out at 17-22 deg of angular baseline against the shipped
+#   model's 33.1 deg.
+#
+#   `iou_stationary` caps each demo at ~13-25 usable object frames because the base is PARKED
+#   through manipulation (consecutive frames are genuine near-duplicates at IoU 0.97-1.00).
+#   So object frames scale with the NUMBER OF DEMOS staged, and angular baseline scales with
+#   the number of distinct VIEWPOINTS those demos sit at. You cannot buy either by adding
+#   frames from one demo, which is why three variations of the NAV staging all failed to reach
+#   the 4-demo subset's placement IoU -- they held the wrong variable fixed.
+#
+#   The shipped sim object model (v15b_processed/filtered_obj_0v15c_all_0.5, whose own
+#   sparse_ba/demo_names.json records its inputs) pools 9 manipulation demos at a STRIDE OF 10
+#   spanning all three viewpoints, plus 9 nav demos: 271 frames, 266 registered cameras
+#   (98.2%), 33.1 deg median view angle. This config reproduces that staging.
+#
+# MEASURED CAMERA POSITIONS (obs/cam_pose, manipulation phase) -- three clusters:
+#     demo_0, 8, 10, 20    (0.931, 0.749)   = nav_e p3
+#     demo_30, 40, 50      (0.905, 0.356)   = nav_e p1
+#     demo_60, 70, 80      (1.004, 0.529)   = nav_e p2
+#   They are only 0.20-0.39 m apart, but the bottle is ~0.55 m away, so a 0.39 m lateral shift
+#   is ~35 deg of bearing change -- which is where the shipped model's 33.1 deg comes from.
+#   Angular baseline comes from ORBITING an object, not approaching it, and three parked
+#   viewpoints orbit it better than one driving approach does.
+#
+# ★ demo_8 IS INCLUDED DELIBERATELY: it is the demo we generate, so it needs prep output,
+#   scene poses and object poses of its own. It is also at viewpoint p3, i.e. it is not the
+#   odd one out -- demo_0/10/20 share its position.
+domain: sim
+root: /data-local/arnavb21
+input_dir: ${root}/runs/scratch_sim_v2/processed
+raw_h5:    ${root}/runs/scratch_sim_v2/raw
+class_name: "milk bottle"
+
+scene:
+  colmap_dir: ${root}/runs/scratch_sim_v2/processed/scene_colmap
+  out_splat:  ${root}/runs/scratch_sim_v2/processed/gsplat_scene
+  # ★★★★★ TRAIN TO THE END, DO NOT STOP EARLY. `opacity_reset_interval` is 5000 and
+  #   nerfbaselines writes a checkpoint every 5000 steps, so EVERY checkpoint up to
+  #   `densify_until_iter: 35000` is captured immediately after an opacity reset and is nearly
+  #   transparent -- measured on the full tree, checkpoints 5000/10000/15000 all have max alpha
+  #   0.02 across 72k Gaussians and render BLACK. Only checkpoints >= 40000 are usable.
+  num_iterations: 50000
+  # ★ PHASE A: COLMAP ONLY. The object stage's 6.3 bridge needs the scene COLMAP MODEL, not the
+  #   trained splat, so the whole object-quality question can be answered in ~2-3 h instead of
+  #   waiting ~10 h for the Gaussians. DELETE THIS LINE for phase B and re-run `--step scene`:
+  #   `_colmap_model_ready()` then reuses the existing COLMAP model and only trains the splat.
+
+object: {}
+
+# ★ OFF, and this is the setting three experiments argued about. On the full tree, pooling nav
+#   from every clip submitted 253 object frames of which 169 (67%) were distant nav views, and
+#   placement IoU fell 0.632 -> 0.482; capping nav's share instead (MOMA_NAV_BUDGET_FRAC=0.25)
+#   gave 0.505, because the problem was never nav's SHARE of the budget -- the pooled nav frames
+#   DISPLACE the manipulation-approach frames that supply the bridge's shared cameras.
+#   Safe to leave off because `nav_from_man_approach` below gives the bridge better data.
+nav_all_clips: false
+
+# ★ EACH MANIPULATION DEMO'S OWN DRIVING APPROACH, offered to the 6.3 bridge: a moving camera
+#   watching a STATIC object in the SAME episode, already posed by the scene model. With 10
+#   manipulation demos this supplies ten approaches instead of two.
+nav_from_man_approach: true
+
+# Sim frames are genuinely RGB (real's h5 is BGR; `_write_video` honours this too, which is the
+# one-line bug that once colour-swapped an entire scene splat).
+source_bgr: false
+
+# Same camera as configs/sim.yaml's K_ros; keep the two in step.
+intrinsics: {fx: 1554.6557812894976, fy: 1554.6557812894976, cx: 960.0, cy: 540.0, width: 1920, height: 1080}
