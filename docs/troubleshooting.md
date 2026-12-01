@@ -899,3 +899,113 @@ across the whole episode. Reading the output:
 
 Calibrated on this machine: a known-good real trajectory scores 0.83, a known-broken sim one
 0.05, and the command refuses the second.
+
+---
+
+# Installation problems
+
+`python install.py --check` names what is missing and what it is needed for. These are the
+failures where the error does not point at the cause.
+
+## The scene stage says `Missing sparse/cameras.bin`
+
+Read `scene_colmap/sparse.log` first. The usual cause is that the **COLMAP binary could not
+start**, which it reports only into that log — the stage prints `num_sparse_models <= 0 ...
+abort` and carries on, and the failure finally surfaces in the splat trainer, three layers from
+where it happened.
+
+COLMAP needs `libfaiss` and `libopenimageio` and **neither is pulled in automatically**:
+
+```bash
+conda install -y -c conda-forge "colmap=4.0.4=cpu_h19de2b4_2" "libfaiss=1.10.0" "libopenimageio=3.1"
+colmap -h | head -1        # must print a version
+```
+
+Pin `libopenimageio` to the 3.1 series rather than an exact patch: 3.1.15 wants ffmpeg ≥ 9,
+which conflicts with this environment, while 3.1.14 provides the same soname.
+
+## `ImportError: cannot import name 'SceneManager'` from pycolmap
+
+**Two different packages are both called `pycolmap`, and the pipeline needs both.**
+
+| | provides | used by |
+|---|---|---|
+| official bindings, compiled, `3.10.0` | `Reconstruction`, `Image`, `Camera` | the Sim(3) bridge, the object frame filter, ~10 scripts |
+| a small pure-Python package, version string `0.0.1` | `SceneManager` | gsplat's COLMAP loader, so object splat training **and** centroid computation |
+
+They cannot both own the import name. `install.py` installs the official one and vendors the
+pure-Python one beside it as `pycolmap_scene`; the two call sites try `pycolmap` first and fall
+back.
+
+!!! danger "Do not judge this one by its version number"
+    Seeing `pycolmap 0.0.1` and "fixing" it to 3.10.0 is what broke generation here. `0.0.1` is
+    the correct package, not a stub.
+
+## GroundingDINO fails to build, blaming the torch constraint
+
+Its `setup.py` shells out to `pip install torch` at build time. Under build isolation that is a
+fresh resolve, which the constraint correctly blocks — and the error points at the constraint
+rather than the cause. It must be installed with `--no-build-isolation`, which reuses the
+environment's torch. `install.py` does this.
+
+## The object stage dies on `GLIBC_2.34 not found`
+
+`open3d` does not import on an older system — its `libudev.so.1` wants GLIBC 2.34.
+`Fastvggt/vggt/utils/eval_utils.py` imports it at module level, so a broken open3d takes the
+whole object stage down.
+
+It is survivable: the import is guarded, and the two functions that need it
+(`compute_chamfer_distance`, `load_gt_pointcloud`) are ground-truth scoring, no part of
+reconstruction. An open3d *warning* is fine; an open3d *crash* means that guard is wrong.
+
+!!! note "Why `except ImportError` is not enough"
+    A failing `dlopen` raises `OSError`, not `ImportError`. Catch `Exception` whenever an import
+    pulls in a native library. That exact guard was the bug.
+
+## `ModuleNotFoundError: No module named 'lightglue'`, after the frame filter has run
+
+It is imported by `vggt/dependency/vggsfm_utils.py`, late enough that the stage has already done
+visible work. Pin the commit the pipeline was built on:
+
+```bash
+pip install -c env/constraints.txt \
+  "lightglue @ git+https://github.com/jytime/LightGlue.git@2f23ca2ea9638cecad7f7220795210fc6b8353c3"
+```
+
+## `merged.mp4` is missing, hours after prep "succeeded"
+
+Prep writes it, the scene stage requires it, and a broken ffmpeg makes prep print an error and
+**still exit 0**. Check ffmpeg starts at all:
+
+```bash
+ffmpeg -version
+```
+
+If that prints a GLIBC error, the cause is usually `libsystemd0` 261, which needs GLIBC 2.32+ and
+reaches ffmpeg through pulseaudio. The fix is a targeted downgrade — it is a leaf library and
+nothing scientific links it:
+
+```bash
+conda install -y -c conda-forge "libsystemd0=257.13"
+```
+
+Upgrading ffmpeg instead does not work: 8.1.2 conflicts with the `aom`, `openvino` and
+`python=3.10` pins.
+
+## COLMAP takes the whole machine
+
+Measured here: the sequential matcher used 57 of 64 cores and took the load average to 67. The
+scene stage caps it at 16 threads; change it with `COLMAP_NUM_THREADS` (`-1` for all cores). It
+affects wall-clock only, never the reconstruction. On a shared machine `nice` is not enough — it
+reorders access, it does not stop you taking the box.
+
+## Isaac segfaults at the end of a generation run
+
+Benign. It happens at teardown after the last pose; the frames are already on disk and the run
+succeeded.
+
+## Reproducing our exact environment
+
+`env/environment.yml` and `env/requirements-freeze.txt` are exports of the working environment.
+They are a **reference for resolving a version disagreement**, not a recipe — they encode one
+machine's CUDA and Isaac install. Build with `install.py`; use the exports to check a pin.

@@ -10,6 +10,7 @@ only `--domain` changes.
 
 ```bash
 conda activate momasplat_gen
+python install.py --check             # every component the pipeline imports
 bin/momasplat --help                  # 10 stages
 bin/momasplat demos --domain sim      # which demos can actually be generated, and why not
 ```
