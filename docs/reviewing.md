@@ -162,7 +162,7 @@ python scripts/export_video.py        --run <run>
   **Why:** the object splat trains on the same frames the 6.3 bridge aligns with, so pooling
   navigation clips to help the bridge also fills the object's training set with distant views --
   on the full capture, 169 of 253 frames. See "The scene and object stages want opposite inputs"
-  in [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the fix (`nav_all_clips: false`) and how to check the
+  in [KNOWN_ISSUES.md](troubleshooting.md) for the fix (`nav_all_clips: false`) and how to check the
   frame split *before* paying for the training.
   **The rebuild under that setting measured 0.482 -> 0.632**, with the model's long axis coming
   down from 73.7 deg off the scene vertical to 19.7 deg and the triangulation running on 50 rays
@@ -202,7 +202,7 @@ python scripts/export_video.py        --run <run>
 
 - **On a shared machine, watch swap rather than RAM**, and know that
   `systemd-run --user -p MemoryMax=` silently does nothing on a cgroup v1 host. Both are in
-  [KNOWN_ISSUES.md](KNOWN_ISSUES.md) under "Running this on a shared machine", along with a
+  [KNOWN_ISSUES.md](troubleshooting.md) under "Running this on a shared machine", along with a
   one-line numpy mistake that cost 94 GiB.
 
 ## F. Traps that will waste your afternoon

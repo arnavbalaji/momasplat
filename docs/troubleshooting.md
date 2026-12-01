@@ -4,7 +4,7 @@ What is broken, what is unverified, and what to check before trusting a result. 
 purpose: most of these were found by running the pipeline from scratch rather than by reading it.
 
 Scientific caveats — where the implementation differs from the paper, and how far the numbers can
-be pushed — are in [DEVIATIONS.md](DEVIATIONS.md).
+be pushed — are in [DEVIATIONS.md](deviations.md).
 
 ---
 
@@ -449,6 +449,100 @@ arm-visibility gate, a colour detector, the coverage-degenerate gap, and now the
 different axis. **Calibrate any new gate on a known-good *and* a known-bad case from the same
 run before trusting it.**
 
+## `scene_up` is the most dangerous value in a generation config
+
+`scene_up` is the scene vertical expressed in your COLMAP gauge. You derive it yourself for
+your own reconstruction, and **nothing downstream can tell you that it is wrong.** The upright
+prior stands the object model along it, the height solve measures along it, and the placement
+slide happens on the plane normal to it, so an error here produces symptoms that all look like
+a bad *reconstruction*:
+
+* `model long axis N deg off the scene vertical`, for large N
+* `the placement slide ran to the edge of its search box`
+* a middling placement IoU that no amount of re-reconstructing improves
+
+On our own `runs/scratch_sim_v2` a vector **71.6 deg** out held the placement at IoU **0.392**.
+Correcting it alone gave **0.761** — better than the tree we had been treating as the good one.
+The object model, the 6.3 Sim(3) (14/16 RANSAC inliers) and the mask-ray triangulation
+(0.087 cm residual, projecting 4 px from the recorded mask centroid) had all been correct the
+whole time. We spent a long while blaming the stage that was working.
+
+**There is a command for it, and it refuses rather than guessing.**
+
+```bash
+momasplat scene-up --domain <your reconstruction config>
+```
+
+It fits the plane of the **navigation** camera centres: the base drives on a floor, so those
+centres are coplanar and the smallest right-singular direction is the scene vertical. Positions
+only, so no quaternion convention enters — which is what makes it reproducible on your capture
+rather than on ours.
+
+**Simulator captures only, for now.** The command needs the camera's own recorded pose
+(`obs/cam_pose`). A simulator writes that directly; the real capture records `obs/base` and
+`obs/head_joints` and derives the camera by forward kinematics, and its merged-frame padding
+differs, so the nav-frame mapping measured on sim does not transfer. The command refuses on such
+a capture and names both reasons. On real, fall back to the image check below — it is the
+validation step in either case.
+
+**Its precondition is that the cloud really is planar, and it checks that first.** This is the
+part that matters, because the same estimator *failed badly* on `runs/scratch_sim_v2` — it
+returned a vector 73 deg out and reproduced the known-bad config value. The reason was not the
+estimator. That tree's COLMAP camera was wrong, and a wrong focal is a depth-dependent
+distortion that bends a floor-driving robot's path out of plane:
+
+| model | 3rd/1st singular value | out-of-plane rms | metric scale spread | estimator error |
+|---|---|---|---|---|
+| wrong COLMAP camera | 0.1913 | 0.6422 u | 6.38–12.32 u/m | **73 deg** |
+| same images, camera corrected | 0.0217 | 0.0767 u | 9.32–9.49 u/m | 0.1 deg |
+| independent reference tree | 0.0216 | 0.0723 u | 8.84–8.99 u/m | — |
+
+So the command gates on that ratio and tells you to check your camera when it fires. A wrong
+focal also made the metric scale disagree with itself by 50%; our standing complaint that "the
+scale is not one number" was, on that tree, a *symptom of the camera*.
+
+**Two things it deliberately does not do.**
+
+*It uses nav clips only.* Manipulation frames sit at a different place and a different torso
+height, which tilts the fitted plane — pooling them is exactly how that 71.6 deg vector was
+produced in the first place. It identifies nav frames by the measured global-to-local frame
+mapping, not by a derived one.
+
+*It leaves the sign unresolved.* `_support_plane_placement` resolves the sign itself, from the
+direction that moves the projected object top *up* the image, so `configs/real.yaml`
+legitimately carries a down-pointing vector. A check that compared the direction rather than the
+line fired on the best-placed tree in the project.
+
+**An estimator we tried and could not reproduce, recorded so you do not spend the time.** An
+earlier version of this page recommended deriving the vertical from *full* camera poses —
+`up_colmap = R_cam->colmap @ (R_cam->world.T @ world_Z)` from `obs/cam_pose` — on the argument
+that one camera's full pose fixes the rotation exactly where a hundred centres do not. The
+argument is sound and the implementation did not deliver: brute-forcing quaternion order ×
+inverse × axis permutation (12 combinations) over 2211 frames gave a best per-frame spread of
+11.3 deg and a best error of **24.6 deg** against a vector we had independently validated, and
+it was still 20.3 deg off after the frame mapping was verified by image matching. The 1.21 deg
+spread this page used to quote for that method is **not reproducible** and should be treated as
+unverified. Two other estimators also failed their calibration: the point cloud's dominant plane
+by RANSAC (51 deg off — it finds *walls*, because the table is textureless and the floor sparse),
+and the nav-centres fit pooled with manipulation frames (73 deg off).
+
+
+**Then check it against the image, which is the only non-circular test.** The object stands
+upright on a surface, so in a frame where it is visible the scene vertical must project along
+the recorded mask's own long axis. `momasplat object-poses` now prints this and warns past
+30 deg:
+
+```
+demo_8: scene_up lies 0.6 deg from the direction the RECORDED object stands in the gauge frame
+```
+
+Calibrated both ways on trees we had already judged by eye: 0.6 deg on the corrected tree
+(IoU 0.761), 13.9 deg on the 4-demo tree (0.759), 3.6 deg on real (0.850), and 57.0 deg on the
+value that was wrong. It compares the *line*, not the direction — `_support_plane_placement`
+resolves the sign itself, so a config carrying a down-pointing vector is correct and would
+otherwise read ~180 deg. `configs/real.yaml` does exactly that, and the first version of this
+check called the best-placed tree in the project broken because of it.
+
 ## The scene and object stages want opposite inputs
 
 Both stages read the same reconstruction tree, but they want different amounts of it, and the
@@ -758,3 +852,50 @@ taking the cores.
   means what it says and is set to 15°, measured. Re-check this on any new capture.
 - **Fastvggt runs on torch 2.6.0** while upstream pins 2.3.1, so that one environment covers
   everything. Smoke-test it before trusting a batch.
+
+## A good placement IoU does not mean the object will render on the object
+
+`momasplat object-poses` prints a placement IoU against the recorded mask. That number is
+scored at **one frame** -- the gauge -- and through the **gauge camera**. It is a fit
+statistic, and it can be high while the generated video puts the object somewhere else.
+
+The object trajectory is stored relative to a camera:
+
+    M(g) = inv(T_WO(g)) @ T_WC(g)
+
+and the compositor applies `inv(M)` in its own camera. So the camera baked into the npz has to
+be the camera generation renders from. Two different stages pick a camera "for frame g":
+
+* the **gauge** is deliberately a pre-grasp frame from the driving approach. On a parked base
+  the only frame the scene and object reconstructions share is at the *end* of the task, where
+  the object has already been lifted and the support-plane constraint is meaningless.
+* **generation** reads `scene_poses`, which is filled from the nearest registered frame *inside*
+  the manipulation window.
+
+Whenever the camera moves between the approach and the start of manipulation, those are two
+different cameras and the object renders displaced by the difference -- with every number
+upstream still looking right. On the sim capture the head turns about 6 degrees in the single
+frame at manipulation start, which is 165 px at this focal length; the placement scored 0.761
+and the render scored 0.12, with the bottle 130 px to the side of the gripper.
+
+Note that the two camera *centres* were only 0.116 scene units apart, because the move is
+almost pure rotation. **A small camera-centre distance does not mean two cameras see the same
+thing.**
+
+`object-poses` now composes against the camera `scene_poses` names, and says so when it differs
+from the gauge. To check a trajectory yourself -- which is what the command's own closing
+message asks for, and what nothing used to provide:
+
+    python scripts/check_object_poses.py --domain sim --variant <variant> --demo <demo>
+
+It projects the object exactly as the compositor does and scores it against the recorded mask
+across the whole episode. Reading the output:
+
+| result | meaning |
+|---|---|
+| high at the gauge, low elsewhere | composed against the wrong camera, or the scene poses changed after the npz was built -- re-run `object-poses` |
+| uniformly low | the placement itself is wrong; check `scene_up` and the placement overlay before blaming the reconstruction |
+| dips only at the end | normal, the gripper occludes the object |
+
+Calibrated on this machine: a known-good real trajectory scores 0.83, a known-broken sim one
+0.05, and the command refuses the second.

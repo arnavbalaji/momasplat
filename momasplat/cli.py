@@ -67,6 +67,41 @@ def _gen(args):
     if splat_msg:
         print(f"[momasplat] {splat_msg}")
 
+    # ★ STALE GAUGE. Every derived artefact below lives in the scene COLMAP's arbitrary gauge,
+    #   so a re-run of the scene step invalidates all of them while leaving every path valid.
+    stale = _stale_gauge(cfg)
+    if stale:
+        print("[momasplat] ★ WARNING: the scene COLMAP model is NEWER than artefacts derived "
+              "from it. If you re-ran the scene step, these are in a gauge that no longer "
+              "exists:")
+        for key, path, how, hrs in stale:
+            print(f"[momasplat]   {key}  ({hrs:.1f} h older)  {path}")
+            print(f"[momasplat]       rebuild with:  momasplat {how}")
+        print("[momasplat] ★ There is no transform that rescues these. Two reconstructions of "
+              "the same images")
+        print("[momasplat]   differing only in the COLMAP camera are not related by a "
+              "similarity -- fitting one")
+        print("[momasplat]   gives a 36 deg median rotation residual, because a focal error is "
+              "projective, not rigid.")
+        print("[momasplat] Also re-derive the scene vertical and scale, which are gauge-bound "
+              "too:")
+        print("[momasplat]       momasplat scene-up --domain <your reconstruction config>")
+        # ★ WARNS, DOES NOT REFUSE, AND THE REASON IS A CALIBRATION FAILURE WORTH KEEPING.
+        #   The first version of this returned rc=2, and it FIRED ON configs/sim.yaml -- the
+        #   shipped, known-good live-tree config -- because that tree's COLMAP model was written
+        #   12-22 h AFTER the artefacts derived from it, in the same build session. Mtime cannot
+        #   tell a re-saved model from a re-gauged one, so a blocking check on mtime refuses
+        #   known-good work. Calibrating on a known positive is what caught it, as it has every
+        #   other time on this project.
+        #   ⇒ MOMASPLAT_STRICT_GAUGE=1 makes it blocking for anyone who wants that.
+        print("[momasplat] ★ This is an mtime check, so it cannot tell a re-SAVED model from a "
+              "re-GAUGED one.")
+        print("[momasplat]   If you have not re-run the scene step, it is a false alarm and you "
+              "can ignore it.")
+        print("[momasplat]   Set MOMASPLAT_STRICT_GAUGE=1 to make this refuse instead of warn.")
+        if os.environ.get("MOMASPLAT_STRICT_GAUGE") == "1":
+            return 2
+
     # The object-pose npz covers only the demos VGGT actually registered. Asking for an
     # uncovered demo otherwise prints one quiet line and exits 0 having produced nothing.
     bad = _uncovered(cfg)
@@ -212,6 +247,58 @@ def _splat_health(ck):
         return False, None
     from .splat_health import describe
     return describe(ck)
+
+
+def _stale_gauge(cfg) -> list:
+    """Artefacts that predate the scene COLMAP model they are expressed in.
+
+    ★★★★★ A NEW SCENE COLMAP IS A NEW ARBITRARY GAUGE, AND NOTHING DERIVED FROM THE OLD ONE
+      TRANSFERS. `scene_poses`, the odometry->scene Sim(3), the object-pose npz and the object
+      checkpoint itself (the object splat is trained in the SCENE frame) are all expressed in it.
+      Re-run the scene step and every one of them is silently wrong while every path still
+      exists and every file still loads.
+
+      This is not a hypothetical. Two reconstructions of the SAME images differing only in the
+      COLMAP camera are NOT related by a similarity transform -- fitting one gave a median
+      rotation residual of 36.4 deg, because a focal error is a depth-dependent projective
+      distortion. So there is no transform that rescues a stale artefact; it has to be rebuilt.
+
+      Mtime is a weak signal, which is exactly why this warns about the one thing it can see
+      rather than pretending to verify the gauge. It is the check that was missing when a
+      placement was scored against an npz written two hours before the fix that invalidated it.
+    """
+    import glob as _glob
+
+    cd = cfg.get("scene_colmap_dir")
+    if not cd:
+        return []
+    model = None
+    for pat in ("sparse/0/images.bin", "sparse/0/images.txt",
+                "sparse/*/images.bin", "sparse/*/images.txt"):
+        hits = sorted(_glob.glob(os.path.join(str(cd), pat)))
+        if hits:
+            model = hits[0]
+            break
+    if not model:
+        return []
+    t0 = os.path.getmtime(model)
+
+    cands = [("scene_poses", cfg.get("scene_poses"), "reconstruct --step poses"),
+             ("sim3_json", cfg.get("sim3_json"), "bridge")]
+    for i, src in enumerate(cfg.get("object_sources") or []):
+        cands.append((f"object_sources[{i}].object_poses", (src or {}).get("object_poses"),
+                      "object-poses"))
+        cands.append((f"object_sources[{i}].object_ckpt", (src or {}).get("object_ckpt"),
+                      "reconstruct --step object, then object-poses"))
+
+    out = []
+    for key, path, how in cands:
+        if not path or not os.path.exists(str(path)):
+            continue
+        t = os.path.getmtime(str(path))
+        if t < t0:
+            out.append((key, str(path), how, (t0 - t) / 3600.0))
+    return out
 
 
 def _missing_inputs(cfg) -> list[tuple[str, str]]:
@@ -580,6 +667,48 @@ def _object_poses(args):
     return 0
 
 
+def _scene_up(args):
+    """Derive scene_up + scene_units_per_metre from the scene COLMAP's nav cameras.
+
+    Reads the RECONSTRUCTION config (the one that built the tree), because that is what knows
+    where the staged raw h5 and the processed frames are. Run it after `--step scene`; a new
+    scene COLMAP is a new arbitrary gauge, so the values in an existing generation config are
+    stale even though nothing visible changed.
+    """
+    import json as _json
+    from . import reconstruct as _rc
+    from . import scene_up as _su
+
+    cfg = _rc.load(args.domain)
+    colmap_dir = args.colmap_dir or cfg["scene"]["colmap_dir"]
+    # The scene step links COLMAP's images under <colmap_dir>/colmap, and that is where the
+    # sparse model lands. Accept either spelling so a hand-built tree works too.
+    if not os.path.isdir(os.path.join(colmap_dir, "sparse")) and \
+       os.path.isdir(os.path.join(colmap_dir, "colmap", "sparse")):
+        colmap_dir = os.path.join(colmap_dir, "colmap")
+    processed = args.processed or cfg["input_dir"]
+    raw = args.raw or cfg["raw_h5"]
+    mp = os.path.join(raw, "metadata.json")
+    if not os.path.isfile(mp):
+        raise SystemExit(f"momasplat: {mp} is missing. It is what names the nav clips.")
+    meta = _json.load(open(mp))
+    # Two metadata schemas are live in this codebase and they are NOT interchangeable; we write
+    # both keys into one file. Accept either, and say which was used.
+    if "nav" not in meta and "demos" in meta:
+        meta = {"nav": [k for k, v in meta["demos"].items() if v.get("task_type") == "nav"]}
+        print("[momasplat] read the nav list from the {'demos': ...} metadata schema.")
+    out = _su.derive(colmap_dir, processed, raw, meta)
+    if args.out:
+        # The stages are shelled out through `conda run`, whose cwd is not the caller's, so a
+        # relative path here would land somewhere surprising or fail outright.
+        dst = os.path.abspath(args.out)
+        os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+        with open(dst, "w") as f:
+            _json.dump(out, f, indent=2)
+        print(f"[momasplat] wrote {dst}")
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="momasplat")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -658,6 +787,18 @@ def main(argv=None):
     op.add_argument("--out", help="where to write the npz")
     op.set_defaults(fn=_object_poses)
     b.set_defaults(fn=_bridge_cmd)
+
+    su = sub.add_parser("scene-up",
+                        help="derive scene_up + scene_units_per_metre for a rebuilt scene "
+                             "(run this after `reconstruct --step scene`)")
+    su.add_argument("--domain", required=True,
+                    help="the RECONSTRUCTION config that built the tree, e.g. scratch_sim_v2")
+    su.add_argument("--colmap-dir", dest="colmap_dir",
+                    help="override the scene COLMAP dir (default: the config's)")
+    su.add_argument("--processed", help="override the processed dir")
+    su.add_argument("--raw", help="override the staged raw dir holding metadata.json")
+    su.add_argument("--out", help="also write the derived values as json")
+    su.set_defaults(fn=_scene_up)
 
     w = sub.add_parser("show", help="print the resolved config")
     w.add_argument("--domain", required=True, choices=["sim", "real"])

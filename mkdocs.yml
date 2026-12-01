@@ -1,0 +1,68 @@
+# The site sources live on `main`; the built HTML is published from `docs/`.
+#   pip install -e ".[docs]" && mkdocs serve      -> http://127.0.0.1:8000/
+site_name: MoMaSplat
+site_description: Dynamic novel-view demonstration augmentation for mobile manipulation
+site_url: !ENV [MOMASPLAT_DOCS_SITE_URL, 'http://127.0.0.1:8000/']
+repo_url: https://github.com/arnavbalaji/momasplat
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  logo: assets/images/momasplat_logo.png
+  favicon: assets/images/momasplat_logo.png
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+plugins:
+  - search
+  - glightbox:
+      manual: true
+      effect: zoom
+      width: 90vw
+      zoomable: true
+      draggable: true
+      background: Gainsboro
+      auto_themed: true
+
+markdown_extensions:
+  - tables
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - attr_list
+  - md_in_html
+
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Quickstart: quickstart.md
+  - Pipeline: pipeline.md
+  - Reproducing a capture: reproduce.md
+  - Policy learning: policy-learning.md
+  - Deviations from the paper: deviations.md
+  - Troubleshooting: troubleshooting.md
+  - Development:
+    - Reviewing this pipeline: reviewing.md
+    - Modifications to third-party code: modifications.md
+    - Running on a second machine: second-machine.md
+    - Git and submodules: git-setup.md
+    - Publishing the release: publishing.md

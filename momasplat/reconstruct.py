@@ -88,6 +88,26 @@ def _env(cfg: dict) -> dict:
     # fails.
     if cfg.get("nav_all_clips"):
         e["MOMA_NAV_ALL_CLIPS"] = "1"
+    # ★★★★★ THE CAPTURE'S OWN INTRINSICS MUST REACH COLMAP. `reconstruct_sparse.sh` falls back
+    # to a HARDCODED "1507.21, 1508.42, 960, 540" and the mapper runs with
+    # --Mapper.ba_refine_focal_length 0, so a capture whose focal differs is reconstructed with
+    # the wrong camera and can never correct it. MEASURED on this box: runs/scratch_sim_v2 was
+    # built through this CLI and its scene model carries fx 1507.21 against its own
+    # intrinsics.json's 1554.66 -- 3.1% off -- while runs/scratch_sim_full, whose scene step was
+    # launched by hand with COLMAP_CAM_PARAMS exported, carries 1554.87. The CLI wrote
+    # intrinsics.json in both cases and passed it to nobody.
+    if "COLMAP_CAM_PARAMS" not in e:
+        _k = cfg.get("intrinsics")
+        if not _k:
+            try:
+                import json
+                with open(cfg["intrinsics_json"]) as _f:
+                    _k = json.load(_f)
+            except Exception:
+                _k = None
+        if _k and all(_x in _k for _x in ("fx", "fy", "cx", "cy")):
+            e["COLMAP_CAM_PARAMS"] = (f"{float(_k['fx'])}, {float(_k['fy'])}, "
+                                      f"{float(_k['cx'])}, {float(_k['cy'])}")
     if os.environ.get("MOMASPLAT_WANDB", "0") != "1":
         e["WANDB_MODE"] = "disabled"
         e["WANDB_SILENT"] = "true"

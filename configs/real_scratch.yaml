@@ -41,7 +41,7 @@ object_sources:
   #   `bin/momasplat object-poses` measures the factor and writes this rescaled copy.
   - object_ckpt:     ${root}/runs/scratch_real/processed/object_gsplat_results_iou_0.5_obj_0_/ckpts/ckpt_59999_rank0_supportscale.pt
     object_data_dir: ${root}/runs/scratch_real/processed/filtered_obj_0_all_0.5
-    object_poses:    ${root}/runs/obj_poses_anchorfree_real_demo_59.npz
+    object_poses:    ${root}/runs/obj_poses_anchorfree_real_scratch_demo_59.npz
 
 # --- source demos / frame ranges ---------------------------------------------
 h5_demo_dir:       ${root}/runs/scratch_real/raw

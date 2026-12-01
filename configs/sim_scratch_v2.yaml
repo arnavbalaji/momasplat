@@ -25,7 +25,7 @@ metric_cam: true
 # MEASURED on this tree by fitting COLMAP -> world from 484 NAV-PREFIX cameras against the
 # simulator's own recorded obs/cam_pose (Umeyama, mean residual 13.2 cm over a room-scale fit).
 # Cross-check: the full-capture tree's 15 nav clips independently agree at 8.424-8.698 u/m.
-scene_units_per_metre: 8.3523
+scene_units_per_metre: 9.6122
 
 # The scene vertical, as world +Z expressed in COLMAP axes via that same Sim(3).
 # ★ NOT the SVD plane normal of the camera cloud. On this tree that cloud is NOT thin (3rd
@@ -33,7 +33,26 @@ scene_units_per_metre: 8.3523
 #   singular direction" shortcut is not obviously safe here. The two answers happen to agree to
 #   **1.79 deg**, which is why this value is trustworthy -- but the Sim(3) one is used because it
 #   also fixes the SIGN, which an SVD cannot.
-scene_up: [0.799815, 0.236504, -0.551690]
+scene_up: [0.227151, 0.926913, -0.298722]
+# ★★★★★ CORRECTED 2026-11-26. The previous value, [0.799815, 0.236504, -0.551690], was
+#   **71.6 deg** from this one and it is what held this tree's placement at IoU 0.392.
+#   It was trusted because two estimators agreed -- the SVD normal of the nav camera cloud and
+#   a Umeyama fit of 484 nav-prefix cameras against obs/cam_pose. They agreed WITH EACH OTHER
+#   and both were wrong: a drive is nearly a straight line, so a fit from camera CENTRES leaves
+#   rotation about the drive axis unconstrained (this file's own item 6), and v2 pools
+#   nav-prefix frames from manipulation demos at three torso heights, which tilts the plane.
+#   DERIVED INSTEAD FROM FULL CAMERA POSES, which is the estimator item 6 prescribes ("ONE
+#   camera's full pose determines the rotation exactly; a hundred centres do not"):
+#       up_colmap = R_cam->colmap @ (R_cam->world^T @ world_Z)
+#   over the 1129 frames carrying BOTH a scene-COLMAP pose and obs/cam_pose. The quaternion
+#   convention is IDENTIFIED, not assumed: xyzw with no axis permutation gives a per-frame
+#   spread of 1.21 deg (p90 4.05) where every other convention tried gives 10.7-25.1 deg.
+#   VALIDATED NON-CIRCULARLY against the image, which is the only thing that cannot lie here:
+#   at gauge frame 793 the RECORDED bottle mask points 86.0 deg up the image, and this vector
+#   projects to 86.5 deg -- **0.6 deg off**, against the old value's 57.0 deg. (The 4-demo tree
+#   that scores IoU 0.759 is 13.9 deg off, so this is better than the known-good control.)
+#   ⇒ CHECK A SCENE VERTICAL BY PROJECTING IT INTO A FRAME WHERE SOMETHING UPRIGHT IS VISIBLE.
+#     Two estimators agreeing is not evidence; they can share a blind spot.
 
 # --- scene ------------------------------------------------------------------------------------
 scene_checkpoint: ${root}/runs/scratch_sim_v2/processed/gsplat_scene/checkpoint-50000
@@ -43,7 +62,7 @@ scene_poses:      ${root}/runs/scratch_sim_v2/processed/scene_poses_full_demo_8.
 
 # --- object -----------------------------------------------------------------------------------
 object_sources:
-  - object_ckpt:     ${root}/runs/scratch_sim_v2/processed/object_gsplat_results_iou_0.5_obj_0_/ckpts/ckpt_59999_rank0.pt
+  - object_ckpt:     ${root}/runs/scratch_sim_v2/processed/object_gsplat_results_iou_0.5_obj_0_/ckpts/ckpt_49999_rank0_supportscale.pt
     object_data_dir: ${root}/runs/scratch_sim_v2/processed/filtered_obj_0_all_0.5
     object_poses:    ${root}/runs/obj_poses_anchorfree_sim_scratch_v2_demo_8.npz
 

@@ -137,7 +137,7 @@ from the showcase video — but removing the code is what makes that true by con
 
 **The problem they papered over was real, and it is now fixed at the root.** The gripper rendered
 above the bottle because the robot's head is tilted +7.33° from what the model assumed; see
-`HEAD2_CALIB_DEG` above and [KNOWN_ISSUES.md](KNOWN_ISSUES.md). What remains is cosmetic: the
+`HEAD2_CALIB_DEG` above and [KNOWN_ISSUES.md](troubleshooting.md). What remains is cosmetic: the
 fingers still render as two flat plates rather than closing around the bottle, which is the
 gripper's shape in the robot model.
 
@@ -154,6 +154,6 @@ and no hand-set gauge is needed.
 
 ## When these become submodules
 
-See [GIT_SETUP.md](GIT_SETUP.md). The short version: pinning submodules at the upstream commits
+See [GIT_SETUP.md](git-setup.md). The short version: pinning submodules at the upstream commits
 **discards all 66 files**. Either carry the patches and apply them on checkout, or fork each
 repository and pin the fork.

@@ -48,6 +48,16 @@ object:
   iou_threshold: 0.5            # ★ DEVIATION: §6.2.2 says 0.8. See DEVIATIONS.md
   skip: ""                      # "" = filter + vggt + sim3 + gsplat + interpolate
   use_ba: true
+  # ★★★★★ PAPER-FAITHFUL, AND IT WAS NEVER SET AFTER THE REFACTOR.
+  #   §6.2.4 step 1: "Unproject the predicted depth into a set of 3D points; predict dense 2D
+  #   feature tracks across the selected frames." This key is what does that -- it passes
+  #   `--use_depth_points` to Fastvggt/eval/eval_custom_colmap.py, which then runs
+  #       points_3d = unproject_depth_map_to_point_map(depth_map, extrinsic, intrinsic)
+  #   WITHOUT it the code takes the OTHER branch, `points_3d = depth_map`, i.e. VGGT's
+  #   world-point head used raw -- the noisier of VGGT's two 3D heads, and NOT what the
+  #   paper describes. Nothing in the release set this key, so every from-scratch object
+  #   reconstruction has been initialising its BA from the wrong point source.
+  use_depth_maps: true
   center_crop: true             # ★ NOT in the paper, but FUNCTIONALLY NECESSARY on real data:
                                 #   uncropped the object is ~60x60 px after VGGT's downsample and
                                 #   19/400 frames register. See docs/DEVIATIONS.md.

@@ -15,7 +15,7 @@ recipe for turning that into a real repository.
 
 **Pinning submodules at the upstream commits silently discards all 65 of our modified files.**
 Many of them are the difference between a stage running and a stage not running at all — see
-[MODIFICATIONS.md](MODIFICATIONS.md).
+[MODIFICATIONS.md](modifications.md).
 
 Three options:
 
@@ -26,7 +26,30 @@ Three options:
 | **C. Vendor the source** | Copy the code in, no submodules | Simplest to clone, loses upstream history and update path |
 
 **A** is the right answer for a release: a reader clones and runs, with no patch step to forget.
-Nine of the thirteen repos are already under `SateeshKumar21`, so most of the forking is a push.
+
+### ★★★★★ SEVEN OF THE THIRTEEN REPOSITORIES ARE PRIVATE. THAT IS THE RELEASE BLOCKER.
+
+Measured against the GitHub API, 2026-11-15 — a repository that answers 404 anonymously cannot be
+cloned by a reader, however good the instructions are:
+
+| visibility | repos |
+|---|---|
+| **private, `SateeshKumar21`** | `pipeline-momasplat`, `3dmoma-action-generation`, `epic-fields-code`, `Fastvggt`, `object-gsplat`, `sam2-momasplat` |
+| **private, `Hraelzyr`** | `vggt-object-reconstruction` |
+| public, `SateeshKumar21` | `wild-gaussians`, `imitation` |
+| public, upstream | `Grounded-SAM-2`, `BEHAVIOR-1K`, `curobo`, `fused-ssim` |
+
+★ **Forking does not fix this.** A fork of a private repository is itself private, and GitHub will
+not let a private fork be made public — it stays inside the upstream's network. The only route to a
+cloneable release is **mirroring into new, independent public repositories**, which republishes code
+owned by two other people and is therefore their decision, not a mechanical step.
+
+★ Sateesh has already made `wild-gaussians` and `imitation` public, so the question is worth
+asking rather than assumed closed. `vggt-object-reconstruction` belongs to **Hraelzyr**, a second
+owner to ask.
+
+★ The four upstream repositories are public and are not ours to mirror — they need clone
+instructions and a pinned commit, nothing more.
 
 ---
 
@@ -72,7 +95,7 @@ Remove the symlinks first, then add each repository **pinned at the commit we ac
 ```bash
 rm third_party/*
 
-git submodule add https://github.com/SateeshKumar21/pipeline-momasplat.git          third_party/pipeline-momasplat
+git submodule add git@github.com:arnavbalaji/pipeline-momasplat.git                 third_party/pipeline-momasplat   # see the note below
 git submodule add https://github.com/SateeshKumar21/3dmoma-action-generation.git    third_party/3dmoma-action-generation
 git submodule add https://github.com/SateeshKumar21/epic-fields-code.git            third_party/epic-fields-code
 git submodule add https://github.com/SateeshKumar21/wild-gaussians.git              third_party/wild-gaussians
@@ -86,6 +109,45 @@ git submodule add https://github.com/StanfordVL/BEHAVIOR-1K.git                 
 git submodule add https://github.com/StanfordVL/curobo.git                          third_party/curobo_src
 git submodule add https://github.com/rahul-goel/fused-ssim.git                      third_party/fused-ssim
 ```
+
+### ★★★★★ `pipeline-momasplat` POINTS AT A MIRROR, AND IT HAS TO
+
+**The pinned commit `b1ba310` does not exist on `SateeshKumar21/pipeline-momasplat`.** It is a local
+merge commit made on this machine on the `integration-obj-pipeline` branch and was never pushed
+anywhere. Its parent `084956b` *is* on `origin/third-party-pipeline-integration`; the merge itself
+was not.
+
+★ **THIS BREAKS A SECOND MACHINE EVEN WITH FULL ACCESS TO THE PRIVATE REPO.** `git checkout
+b1ba310` fails after a fresh clone, so `patches/pipeline-momasplat.patch` — the largest of the ten,
+**19 files** — has nothing to apply onto. Discovered 2026-11-15 when a second machine cloned all ten
+repositories successfully and applied 7 of 8 patches; the one failure was this.
+
+Pushed to a mirror the project owner controls, 2026-11-15, verified by `git ls-remote`:
+
+```
+b1ba310f6126554873b23aa1ef2f8b34f741c664    refs/heads/integration-obj-pipeline
+```
+
+```bash
+# how it got there, for the record
+cd pipeline-momasplat
+git remote add mine git@github.com:arnavbalaji/pipeline-momasplat.git
+git push mine integration-obj-pipeline
+```
+
+★ **That mirror is PRIVATE**, so it unblocks machines on this account and nobody else. It is the
+short-term fix, not the release.
+
+★ **ONLY THIS REPOSITORY NEEDED AN EXTRA PUSH.** The other six private pins already exist on their
+own remotes — verified per repo with `git branch -r --contains <pin>` — so for those, access is the
+only thing missing. Do not go looking for more unpushed commits; there are none.
+
+★ **HTTPS PUSHES DO NOT WORK FROM `zakynthos`.** `/u/arnavb21/.gitconfig` sets
+`credential.https://github.com.helper=!/usr/bin/gh auth git-credential` and `gh` is **not installed**
+on that box — the home directory is on NFS, so the setting followed from a machine where it is.
+The symptom is a bare `Repository not found`, which reads as a missing repository rather than a
+missing credential. Use the SSH remote (`git@github.com:...`); the key is passphrase-protected, so
+these pushes cannot be run non-interactively.
 
 ### Pin to these commits
 
@@ -165,7 +227,7 @@ complete and reproduces none of the change.
   `real_obj_poses_*.npz` is **replaced** by `python scripts/object_poses.py`, and
   `configs/real_scratch.yaml` uses the rebuilt file. `configs/real.yaml` still names the old one
   and says so in a comment — decide whether to ship that config at all.
-  See [MODIFICATIONS.md](MODIFICATIONS.md).
+  See [MODIFICATIONS.md](modifications.md).
 - **Replace the absolute paths.** `configs/recon_base.yaml` still has
   `conda_bin: /data-local/arnavb21/...`, and the domain configs carry data roots under
   `/data-local/arnavb21`. Everything else now goes through `${repo_root}`.

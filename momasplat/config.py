@@ -60,6 +60,18 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
     # Commands that derive a default output name need the variant; without it they
     # cannot tell two reconstructions of the same domain and demo apart.
     cfg["variant"] = variant
+    # ★ `root` is the DATA root -- where captures and runs live -- and it is the one value in
+    #   these configs that cannot be right for two different machines. MOMASPLAT_ROOT overrides
+    #   it so a reader does not have to edit eleven YAML files, while an unset variable leaves
+    #   the config's own value untouched (so existing checkouts keep working unchanged).
+    cfg["root"] = os.environ.get("MOMASPLAT_ROOT") or cfg["root"]
+    if not os.path.isdir(cfg["root"]):
+        raise SystemExit(
+            f"momasplat: the data root {cfg['root']!r} does not exist.\n"
+            "  This is where captures and runs live; it is machine-specific and every config\n"
+            "  inherits it. Point it at yours with:\n"
+            "      export MOMASPLAT_ROOT=/path/to/your/data\n"
+            "  or edit `root:` in the config you are running.")
     cfg = _expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE})
 
     demo = (cfg.get("demo_names") or [cfg.get("default_demo")])[0]

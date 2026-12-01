@@ -305,7 +305,7 @@ place"; the overlay can, and the two standing rules of this project are to look 
 to verify against the *recorded* mask rather than against a prediction.
 
 Two numbers there are per-capture and you have to supply them; both are explained in
-[docs/KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+[docs/KNOWN_ISSUES.md](troubleshooting.md).
 
 - **`--offset`** maps this demo's local frame numbers to the merged video's global ones
   (`local = global - offset`). It differs between trees because the frame numbering does:
@@ -319,7 +319,7 @@ Two numbers there are per-capture and you have to supply them; both are explaine
   — so ~30% navigation-to-navigation spread, with two methods agreeing to 6% near demo_59.
   Measured on the from-scratch *sim* reconstruction the two clips give 8.08 and 7.78 — a 3.7%
   spread — so the drift is a property of that capture, not of the method. See
-  [docs/KNOWN_ISSUES.md](KNOWN_ISSUES.md).
+  [docs/KNOWN_ISSUES.md](troubleshooting.md).
 
 ---
 
