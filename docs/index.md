@@ -17,7 +17,6 @@ interaction, not just a static background.
 - [Pipeline](pipeline.md) — every stage, what it reads and writes, and every configuration key
 - [Reproducing a capture](reproduce.md) — raw recordings to generated demos on **your own data**, with the number to check at each stage
 - [Policy learning](policy-learning.md) — training on the generated demonstrations
-- [Deviations from the paper](deviations.md) — where the code and the paper differ, and why
 - [Troubleshooting](troubleshooting.md) — what goes wrong, how to recognise it, and what to do
 
 ## Key Features

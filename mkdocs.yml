@@ -55,7 +55,6 @@ nav:
   - Pipeline: pipeline.md
   - Reproducing a capture: reproduce.md
   - Policy learning: policy-learning.md
-  - Deviations from the paper: deviations.md
   - Troubleshooting: troubleshooting.md
   - Development:
     - Reviewing this pipeline: reviewing.md

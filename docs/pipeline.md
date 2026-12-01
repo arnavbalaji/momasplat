@@ -426,6 +426,6 @@ Two habits that this project learned expensively, and that the paper's numbers d
   set from the origin pose, which is independently verifiable against the recording. A check
   invented on the failing case alone has told us the wrong thing more than once.
 
-`docs/DEVIATIONS.md` lists where this implementation knowingly differs from the paper, and why.
+Where this implementation knowingly differs from the paper is recorded separately.
 `docs/KNOWN_ISSUES.md` lists what is currently broken or unverified — read it before concluding
 that a bad result is your data.

@@ -4,7 +4,7 @@ What is broken, what is unverified, and what to check before trusting a result. 
 purpose: most of these were found by running the pipeline from scratch rather than by reading it.
 
 Scientific caveats — where the implementation differs from the paper, and how far the numbers can
-be pushed — are in [DEVIATIONS.md](deviations.md).
+be pushed — are recorded separately.
 
 ---
 
