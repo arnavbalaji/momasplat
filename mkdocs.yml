@@ -2,7 +2,7 @@
 #   pip install -e ".[docs]" && mkdocs serve      -> http://127.0.0.1:8000/
 site_name: MoMaSplat
 site_description: Dynamic novel-view demonstration augmentation for mobile manipulation
-site_url: !ENV [MOMASPLAT_DOCS_SITE_URL, 'http://127.0.0.1:8000/']
+site_url: !ENV [MOMASPLAT_DOCS_SITE_URL, 'https://arnavbalaji.github.io/momasplat/']
 repo_url: https://github.com/arnavbalaji/momasplat
 edit_uri: edit/main/docs/
 

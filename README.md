@@ -16,7 +16,7 @@
 &nbsp;·&nbsp;
 <a href="https://arxiv.org/abs/2611.08372">📄 Paper</a>
 &nbsp;·&nbsp;
-<a href="https://arnavbalaji.github.io/momasplat/documentation/">📚 Documentation</a>
+<a href="https://arnavbalaji.github.io/momasplat/">📚 Documentation</a>
 </font>
 </p>
 

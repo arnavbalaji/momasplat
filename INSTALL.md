@@ -3,7 +3,7 @@
 Installation now lives in the documentation, so there is one copy rather than two that drift:
 
 **[docs/install.md](docs/install.md)** — or, rendered, the **Install** page of the
-[documentation site](https://arnavbalaji.github.io/momasplat/documentation/).
+[documentation site](https://arnavbalaji.github.io/momasplat/).
 
 Build the docs locally with:
 

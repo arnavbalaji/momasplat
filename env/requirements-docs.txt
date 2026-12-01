@@ -1,0 +1,6 @@
+# Documentation site only -- NOT part of momasplat_gen.
+# Install these in a throwaway environment; mkdocs pulls jinja2/markdown versions that
+# would otherwise be upgraded inside the environment the pipeline runs from.
+mkdocs==1.6.1
+mkdocs-material==9.5.49
+mkdocs-glightbox==0.4.0
