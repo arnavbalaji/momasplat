@@ -4,8 +4,6 @@
 
 [**Website**](https://robin-lab.cs.utexas.edu/momasplat) · [**Paper**](https://arxiv.org/abs/2611.08372) · [**Documentation**](https://arnavbalaji.github.io/momasplat/)
 
-https://github.com/user-attachments/assets/REPLACE_ME
-
 Visuomotor policies are highly sensitive to camera viewpoint, and on a mobile manipulator the
 camera moves with the base. MoMaSplat turns one recorded demonstration into many, each seen from
 a base pose the robot never occupied — carrying the object interaction across, not just the
