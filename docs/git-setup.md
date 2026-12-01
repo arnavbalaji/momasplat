@@ -1,5 +1,11 @@
 # Putting this under git
 
+!!! success "Resolved — 2026-12-01"
+    This page described a release blocker that no longer exists. All six repositories the
+    pipeline needs are now public, each carrying the pipeline's own changes on a
+    `momasplat-release` branch, and `vggt-object-reconstruction` was dropped because nothing
+    references it. What follows is kept as the record of how it was resolved.
+
 Nothing here is under git yet, by request. `third_party/` currently holds **symlinks** to the
 working copies on this machine, so paths resolve and nothing is duplicated. This file is the
 recipe for turning that into a real repository.

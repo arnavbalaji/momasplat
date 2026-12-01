@@ -1,28 +1,23 @@
-<p align="center">
-  <img src="docs/assets/images/momasplat_logo.png" alt="MoMaSplat" width="340"/>
-</p>
+# MoMaSplat
 
-<p align="center">
-  <video src="docs/assets/readme/hero.mp4" width="860" autoplay loop muted playsinline controls></video>
-</p>
+### Dynamic Novel-View Demonstration Augmentation for Mobile Manipulation
 
-<p align="center">
-<h4 align="center"><b>This is the official codebase for MoMaSplat, a framework for augmenting mobile manipulation demonstrations with dynamic novel views. Please follow the documentation for getting started.</b></h4>
-</p>
+[**Website**](https://robin-lab.cs.utexas.edu/momasplat) · [**Paper**](https://arxiv.org/abs/2611.08372) · [**Documentation**](https://arnavbalaji.github.io/momasplat/)
 
-<p align="center">
-<font size="5">
-<a href="https://robin-lab.cs.utexas.edu/momasplat">🌐 Website</a>
-&nbsp;·&nbsp;
-<a href="https://arxiv.org/abs/2611.08372">📄 Paper</a>
-&nbsp;·&nbsp;
-<a href="https://arnavbalaji.github.io/momasplat/">📚 Documentation</a>
-</font>
-</p>
+https://github.com/user-attachments/assets/REPLACE_ME
+
+Visuomotor policies are highly sensitive to camera viewpoint, and on a mobile manipulator the
+camera moves with the base. MoMaSplat turns one recorded demonstration into many, each seen from
+a base pose the robot never occupied — carrying the object interaction across, not just the
+static background.
+
+The scene and the manipulated object are reconstructed as 3D Gaussian splats, the robot is
+re-rendered by inverse kinematics from the new base pose, and the three layers are composited
+into a new demonstration. Simulated and real captures run the same stages with the same commands.
+
+**[Getting started →](https://arnavbalaji.github.io/momasplat/install/)**
 
 ## Citation
-
-If you use MoMaSplat in your research, please cite:
 
 ```bibtex
 @article{kumar2026momasplat,

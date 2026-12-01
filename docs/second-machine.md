@@ -44,7 +44,7 @@ submodules, so you clone them yourself and apply `patches/`. The script below do
 
 > ★★★★★ **SEVEN OF THE THIRTEEN ARE PRIVATE** (measured 2026-11-15). The clones below only work
 > from an account with access to them — see
-> [git-setup.md](git-setup.md#-seven-of-the-thirteen-repositories-are-private-that-is-the-release-blocker).
+> [git-setup.md](git-setup.md).
 > If a clone fails with `Repository not found`, that is what happened; it is not a typo in the URL.
 
 > ★ **`pipeline-momasplat` is cloned from a mirror, not from `SateeshKumar21`.** The pinned commit
@@ -113,7 +113,7 @@ complete.
 
 ## 2. Build the environment, skipping Isaac
 
-[INSTALL.md](../INSTALL.md) builds `momasplat_gen` on top of the environment that OmniGibson
+[INSTALL.md](install.md) builds `momasplat_gen` on top of the environment that OmniGibson
 creates in **step 1**. Without Isaac, create that environment yourself and then follow the rest
 unchanged:
 

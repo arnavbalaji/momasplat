@@ -9,3 +9,6 @@ third_party/
 
 # experiment configs that point at scratch directories -- not part of the release
 configs/*_armA*.yaml
+
+# mkdocs build output
+site/

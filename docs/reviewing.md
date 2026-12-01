@@ -24,17 +24,17 @@ resolved absolute paths, which is the reliable way to find any of this on your o
 
 | # | script | reads | writes | time |
 |---|---|---|---|---|
-| 0 | [preprocess.py](../scripts/preprocess.py) | `<tree>/../raw/demo_*.h5` + `raw/metadata.json` | `<tree>/il_frames_padded/`, `merged.mp4`, `shared_frames_merged/`, `global_start_end_frames.json` | min |
-| 1a | [segment.py](../scripts/segment.py) | `il_frames_padded/` | `gsam_outputs/`, `il_frames_padded/start_clicks.json` | ~10 min |
-| 1b | [track.py](../scripts/track.py) | `start_clicks.json` | `sam2_outputs/`, per-demo `masks_0/`, `images_rgba_0/` | ~30 min |
-| 2 | [scene_splat.py](../scripts/scene_splat.py) | `shared_frames_merged/` (**all of it**) | `scene_colmap/colmap/sparse/0/`, `gsplat_scene/checkpoint-*/`, `scene_poses_full_<demo>.npz` | **hours** |
-| 2b | [scene_poses.py](../scripts/scene_poses.py) | an existing splat + COLMAP model | `scene_poses_full_<demo>.npz` | min |
-| 3 | [object_splat.py](../scripts/object_splat.py) | `images_rgba_0/` (**close-ups, few demos**) | `filtered_obj_*/`, `object_gsplat_results_*/ckpts/*.pt`, `.../sim3_results/` | ~1-2 h |
-| 4 | [fit_bridge.py](../scripts/fit_bridge.py) | scene COLMAP + `obs/base` + head FK | `runs/sim3_<domain>_<variant>_<demo>.json` | sec |
-| 5 | [object_poses.py](../scripts/object_poses.py) | object splat + its Sim(3) + recorded masks | `runs/obj_poses_anchorfree_*.npz`, `*_supportscale.pt`, **`placement_*.jpg`** | ~1 min |
-| 6 | [generate.py](../scripts/generate.py) | all of the above | `runs/<run>/h5_saved/*.h5`, `frames/`, `rendered_robot/`, `visualizations/` | ~15 min/pose |
-| 7 | [verify.py](../scripts/verify.py) | `runs/<run>/frames/` | prints a verdict | sec |
-| 8 | [export_video.py](../scripts/export_video.py) | `runs/<run>/h5_saved/*.h5` | `runs/<run>/demo_videos/*.mp4` | ~1 min |
+| 0 | [preprocess.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/preprocess.py) | `<tree>/../raw/demo_*.h5` + `raw/metadata.json` | `<tree>/il_frames_padded/`, `merged.mp4`, `shared_frames_merged/`, `global_start_end_frames.json` | min |
+| 1a | [segment.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/segment.py) | `il_frames_padded/` | `gsam_outputs/`, `il_frames_padded/start_clicks.json` | ~10 min |
+| 1b | [track.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/track.py) | `start_clicks.json` | `sam2_outputs/`, per-demo `masks_0/`, `images_rgba_0/` | ~30 min |
+| 2 | [scene_splat.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/scene_splat.py) | `shared_frames_merged/` (**all of it**) | `scene_colmap/colmap/sparse/0/`, `gsplat_scene/checkpoint-*/`, `scene_poses_full_<demo>.npz` | **hours** |
+| 2b | [scene_poses.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/scene_poses.py) | an existing splat + COLMAP model | `scene_poses_full_<demo>.npz` | min |
+| 3 | [object_splat.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/object_splat.py) | `images_rgba_0/` (**close-ups, few demos**) | `filtered_obj_*/`, `object_gsplat_results_*/ckpts/*.pt`, `.../sim3_results/` | ~1-2 h |
+| 4 | [fit_bridge.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/fit_bridge.py) | scene COLMAP + `obs/base` + head FK | `runs/sim3_<domain>_<variant>_<demo>.json` | sec |
+| 5 | [object_poses.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/object_poses.py) | object splat + its Sim(3) + recorded masks | `runs/obj_poses_anchorfree_*.npz`, `*_supportscale.pt`, **`placement_*.jpg`** | ~1 min |
+| 6 | [generate.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/generate.py) | all of the above | `runs/<run>/h5_saved/*.h5`, `frames/`, `rendered_robot/`, `visualizations/` | ~15 min/pose |
+| 7 | [verify.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/verify.py) | `runs/<run>/frames/` | prints a verdict | sec |
+| 8 | [export_video.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/export_video.py) | `runs/<run>/h5_saved/*.h5` | `runs/<run>/demo_videos/*.mp4` | ~1 min |
 
 **Stages 2 and 3 want opposite stagings, and one line used to couple them.** The scene is
 strictly better with more navigation footage (344 -> 1895 images took eval PSNR 20.58 -> 28.76).
@@ -52,13 +52,13 @@ Reconstruct the scene from the whole capture and the object from close-up manipu
 | after stage 6 | `runs/<run>/visualizations/<demo>_centroid_vis.png`, then a video | the marker on the object; then whether the gripper holds it through the carry. |
 
 Three read-only commands, safe at any time:
-[list_demos.py](../scripts/list_demos.py) (which demos can be generated at all),
-[status.py](../scripts/status.py) (`--run` for a generation, `--recon` for a tree -- this is the
+[list_demos.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/list_demos.py) (which demos can be generated at all),
+[status.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/status.py) (`--run` for a generation, `--recon` for a tree -- this is the
 answer to "is it still working or has it stalled"), and
-[show_config.py](../scripts/show_config.py) (every path a run will read, after all four config
+[show_config.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/show_config.py) (every path a run will read, after all four config
 layers are merged).
 
-[reconstruct.py](../scripts/reconstruct.py) `--step <name>` is stages 0-3 behind one script, and
+[reconstruct.py](https://github.com/arnavbalaji/momasplat/blob/main/scripts/reconstruct.py) `--step <name>` is stages 0-3 behind one script, and
 `--step all` runs them in order, stopping at the mask check. Same code either way.
 
 ---

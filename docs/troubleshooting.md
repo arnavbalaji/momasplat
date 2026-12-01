@@ -277,14 +277,14 @@ These all behaved as "the data is bad" until someone looked:
 | segmentation dies instantly when detached | the mask-verification gate was a bare `input()` → EOFError |
 | splat training: "Missing `sparse/cameras.bin`" | COLMAP never ran — a missing shared library, logged only in `scene_colmap/sparse.log` |
 | COLMAP skipped, then training fails | a *failed* COLMAP run leaves a non-empty directory the "does a model exist?" test accepted |
-| `ImportError: cannot import name 'SceneManager'` | two different packages are both called `pycolmap`; see [INSTALL.md](../INSTALL.md) |
+| `ImportError: cannot import name 'SceneManager'` | two different packages are both called `pycolmap`; see [INSTALL.md](install.md) |
 | object reconstruction has no input | `per_object_wave()` was defined and never called, so `images_rgba_<i>` was never produced |
 | real colours look wrong | real h5 frames are **BGR**; `source_bgr` must be on for real domains |
 | the machine grinds to a halt | COLMAP took 57 of 64 cores; capped at 16 via `COLMAP_NUM_THREADS` |
 | a finished run leaves `h5_saved/` empty, exit code 0 | an episode-QC check compared a **real** episode against the **sim** demo of the same name (157 rows vs 299) and deleted all five. `episode_qc.py` hardcoded a sim path and overrode the caller's correct value |
 | splat training: `max(): Expected reduction dim ... numel() == 0` | COLMAP wrote **two** models and `sparse/0` was a 6-image / 4-point fragment while `sparse/1` had 258 images / 23,687 points. The scene stage now promotes the largest model |
 | object stage: `Intrinsics JSON does not exist` | `intrinsics.json` is **required and written by no stage** — it had been hand-created. Now written from the config |
-| object stage: `ModuleNotFoundError: lightglue` | missing from the merged env; see [INSTALL.md](../INSTALL.md) |
+| object stage: `ModuleNotFoundError: lightglue` | missing from the merged env; see [INSTALL.md](install.md) |
 | object stage: `OSError ... GLIBC_2.34` from open3d | a `try/except ImportError` guard that cannot catch a failing `dlopen` |
 | `bridge` says "TOO FAR — the bridge is wrong" on a correct bridge | its check read `<out_dir>/centroids.json`, written by a **previous** run — against a different scene that is a centroid from another reconstruction. It now prefers the §6.3-aligned object cloud and **prints which source it used** |
 | generation dies with `torch.OutOfMemoryError` during IK mid-run | another user took the card after you picked it. Check free memory **at the moment of launch**, and remember one IK lane needs ~19 GB |

@@ -68,7 +68,7 @@ activating the env is what replaces that safety net.
 
 ## Install
 
-See **[INSTALL.md](../INSTALL.md)**. One conda environment, `momasplat_gen`, covers every step here.
+See **[INSTALL.md](install.md)**. One conda environment, `momasplat_gen`, covers every step here.
 Budget about an hour, most of it compiling CUDA extensions.
 
 Quick check that things are wired up:
@@ -405,7 +405,7 @@ docs/                deviations from the paper, known issues, git setup, IL pipe
 generated demonstrations; `momasplat_il` trains policies on them. Their torch pins conflict —
 Isaac Sim holds generation at `2.6.0+cu124`, the training repo pins `2.7.0` — so merging them
 would mean relaxing one pin and re-validating both halves. We did not. See
-[INSTALL.md](../INSTALL.md).
+[INSTALL.md](install.md).
 
 ---
 

@@ -1,5 +1,11 @@
 # Making the release cloneable
 
+!!! success "Resolved — 2026-12-01"
+    This page described a release blocker that no longer exists. All six repositories the
+    pipeline needs are now public, each carrying the pipeline's own changes on a
+    `momasplat-release` branch, and `vggt-object-reconstruction` was dropped because nothing
+    references it. What follows is kept as the record of how it was resolved.
+
 The pipeline is finished. What stands between it and a reader is that some of the repositories
 it depends on are private, so `git clone` fails for anyone outside the project.
 

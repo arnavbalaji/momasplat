@@ -8,8 +8,6 @@ edit_uri: edit/main/docs/
 
 theme:
   name: material
-  logo: assets/images/momasplat_logo.png
-  favicon: assets/images/momasplat_logo.png
   palette:
     - scheme: default
       primary: indigo
@@ -39,7 +37,6 @@ plugins:
       zoomable: true
       draggable: true
       background: Gainsboro
-      auto_themed: true
 
 markdown_extensions:
   - tables
