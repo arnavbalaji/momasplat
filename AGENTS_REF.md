@@ -986,6 +986,48 @@ the wheel.
 Before installing anything to fix a missing CUDA header, `find $CONDA_PREFIX -name <header>`.
 Both times the answer was already on disk.
 
+## A pip pin on a conda-owned package is metadata, not an install
+
+The subtlest thing found on 2026-12-02, and the one most likely to be repeated.
+
+`env/constraints.txt` pinned `numpy<2`. The install ran clean. The environment still had
+**numpy 2.2.6**, and `pycolmap_scene` still raised
+
+    OverflowError: Python integer -1 out of bounds for uint64
+
+Naming it explicitly did not help either:
+
+```
+$ pip install -c env/constraints.txt "numpy<2"
+Requirement already satisfied: numpy<2 ... (1.26.4)
+```
+
+That message is about a numpy that was **not the one importing**. site-packages held BOTH
+`numpy-1.26.4.dist-info` and `numpy-2.2.6.dist-info`; conda-meta held `numpy-2.2.6`. conda had
+installed numpy transitively and owned the files; pip wrote 1.26.4's metadata beside them and
+reported success. `numpy.__file__` pointed into the env's own site-packages the whole time, which
+is why neither the path nor the user-site was the answer.
+
+⇒ **IN A CONDA ENVIRONMENT, PIN A CONDA-OWNED PACKAGE WITH CONDA.** `numpy<2` is now held in the
+COLMAP conda solve as well as in the pip constraint. The conda step also runs *after* the pip
+one, so an unpinned solve there would undo the pin regardless of order of discovery.
+
+★ **AND BOTH TOOLS REPORTED SUCCESS.** Three separate things said the pin had taken -- the
+constraint file, pip's "Requirement already satisfied", and a clean install exit -- while
+`import numpy` disagreed with all of them. This file's standing rule is the only defence:
+**VERIFY THE FLAG TOOK, NOT THAT YOU SET IT.** Here that means
+`python -c "import numpy; print(numpy.__version__)"`, not reading the constraints file.
+
+## Two more core packages nothing installed: `wandb`, and `h5py` before it
+
+`check` reported `pipeline imports` MISSING with `No module named 'h5py'`; once h5py was added it
+reported `No module named 'wandb'`. Both come from omnigibson in the environment this was
+developed in. `render_cam_delta_nvs.py` -- the generation entry point -- imports wandb at module
+level, so it is not optional even though `MOMASPLAT_WANDB` controls whether it *logs*.
+
+★ **A SINGLE "pipeline imports" CHECK ONLY EVER NAMES THE FIRST MISSING MODULE.** Each clean-install
+round surfaced exactly one more. Expect to iterate rather than to fix it once.
+
 ## Checked and NOT broken, 2026-12-02 -- do not re-check these
 
 Recorded so the next clean-install attempt does not spend time on them:

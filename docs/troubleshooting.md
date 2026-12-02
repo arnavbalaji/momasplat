@@ -85,6 +85,19 @@ export CPATH="$(python -c 'import sysconfig,os;p=os.path.join(sysconfig.get_path
 
 Prefer those over conda's `libcusparse-dev`: they are the headers your torch was built against.
 
+**A pinned version is installed and the wrong one still imports.**
+In a conda environment, a pip pin on a package conda owns writes metadata beside conda's files
+without replacing them — and pip reports success. Check the version that actually imports, not
+the one pip claims:
+
+```bash
+python -c "import numpy; print(numpy.__version__)"     # not `pip show numpy`
+conda install -p "$CONDA_PREFIX" "numpy<2"             # conda owns it, so conda must pin it
+```
+
+`numpy<2` matters here: numpy 2 breaks the pure-Python pycolmap that object splat training
+imports. `install.py` pins it with both tools.
+
 **`momasplat: cannot find conda`.**
 Activate the environment and run it again — that path needs no conda at all:
 

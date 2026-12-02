@@ -729,7 +729,7 @@ def main() -> int:
     #     This must also stay AHEAD of the CUDA builds below, so the extensions are compiled
     #     against the numpy they will be imported beside.
     print("\n== core python dependencies ==")
-    run(PIP + ["numpy<2", "h5py", "hydra-core", "omegaconf"])
+    run(PIP + ["numpy<2", "h5py", "hydra-core", "omegaconf", "wandb"])
 
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
@@ -792,6 +792,19 @@ def main() -> int:
         #   The environment that works has cpu_openblas_hfcc2109_0 and links openblas with
         #   nothing missing. colmap itself was already build-pinned here; libfaiss was not,
         #   and a version alone does not identify a package when BLAS variants exist.
+        # ★★ numpy IS HELD HERE TOO, AND THE PIP PIN ALONE IS NOT ENOUGH -- measured
+        #   2026-12-02, and it is the subtlest thing found today. This solve pulls numpy
+        #   in transitively, as a CONDA package. pip then installed numpy 1.26.4 over it
+        #   and reported success, leaving BOTH numpy-1.26.4.dist-info and
+        #   numpy-2.2.6.dist-info in site-packages while `import numpy` still gave
+        #   **2.2.6** -- conda owns the files, pip only wrote metadata beside them. So
+        #   `pip install "numpy<2"` answered "Requirement already satisfied: numpy<2
+        #   (1.26.4)" about a numpy that was not the one importing.
+        #   ⇒ IN A CONDA ENVIRONMENT, PIN A CONDA-OWNED PACKAGE WITH CONDA. A pip pin on
+        #     top of a conda package is metadata, not an install -- and it reports
+        #     success either way, which is the worst possible combination.
+        #   This step also runs AFTER the pip one, so an unpinned solve here would undo
+        #   it regardless.
         # libopenimageio is the 3.1 SERIES, not an exact patch. Measured 2026-12-02: the exact
         # patch this was built against (3.1.14.0) is no longer on conda-forge, so an exact pin
         # would now be unsatisfiable. `=3.1` resolves to 3.1.17.0, which pulls ffmpeg 9; a
@@ -811,7 +824,7 @@ def main() -> int:
         run([conda, "install", "-y", "-p", sys.prefix, "-c", "conda-forge",
              "colmap=4.0.4=cpu_h19de2b4_2", "libfaiss=1.10.0=cpu_openblas*",
              "libopenimageio=3.1",
-             "cuda-cudart=" + CUDA_SERIES])
+             "cuda-cudart=" + CUDA_SERIES, "numpy<2"])
     else:
         print("  ! conda not found. Install the COLMAP binary yourself -- it is needed as a\n"
               "    binary AND as pycolmap, in the SAME environment, and the binary will not\n"
