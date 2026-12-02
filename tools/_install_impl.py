@@ -293,6 +293,55 @@ def require_submodules() -> None:
     sys.exit(1)
 
 
+def ensure_numpy1() -> None:
+    """Hold numpy below 2, with conda when conda owns it.
+
+    ★★★ THE PIP PIN ABOVE IS NOT ENOUGH AND BOTH TOOLS SAY IT IS. In a conda environment conda
+        may own numpy (it arrives transitively -- here through the COLMAP/openimageio stack).
+        pip then installs 1.26.4 OVER conda's 2.2.6, reports success, and leaves BOTH
+        numpy-1.26.4.dist-info and numpy-2.2.6.dist-info in site-packages while `import numpy`
+        still answers 2.2.6. A later `pip install "numpy<2"` then says
+
+            Requirement already satisfied: numpy<2 ... (1.26.4)
+
+        about a numpy that is not the one importing. Measured 2026-12-02.
+
+    ★ AND THIS CANNOT LIVE IN THE COLMAP STEP, which is where the pin was first put: that step
+      skips when COLMAP already works, so any environment that already had COLMAP would never
+      get the pin. A pin must not be a side effect of another step.
+
+    ★ IT CHECKS THE VERSION THAT IMPORTS, not the one pip or the constraints file claims --
+      which is the only check that would have caught this.
+    """
+    import glob as _glob
+    if DRY:
+        print("  numpy: would hold below 2 (conda as well as pip, if conda owns it)")
+        return
+    out = subprocess.run([sys.executable, "-c", "import numpy; print(numpy.__version__)"],
+                         capture_output=True, text=True)
+    v = (out.stdout or "").strip()
+    if not v:
+        return                                   # no numpy yet; the pip line above installs it
+    if not v.startswith("2"):
+        print(f"  numpy {v} -- below 2, as the pure-python pycolmap needs")
+        return
+    owned = _glob.glob(os.path.join(sys.prefix, "conda-meta", "numpy-2*.json"))
+    conda = find_conda()
+    if owned and conda:
+        print(f"  numpy {v} is CONDA-owned, so the pip pin was metadata only -- pinning with conda")
+        run([conda, "install", "-y", "-p", sys.prefix, "-c", "conda-forge", "numpy<2"])
+    elif conda:
+        print(f"  ! numpy {v} imports and is not conda-owned. numpy 2 breaks the pure-python\n"
+              "    pycolmap (scene_manager.py raises OverflowError on uint64), which object\n"
+              "    splat training imports. Install numpy<2 by hand.")
+        return
+    out = subprocess.run([sys.executable, "-c", "import numpy; print(numpy.__version__)"],
+                         capture_output=True, text=True)
+    v2 = (out.stdout or "").strip()
+    print(f"  numpy now {v2}" + ("" if not v2.startswith("2") else
+          "  ★ STILL 2.x -- object splat training will fail; see docs/troubleshooting.md"))
+
+
 def ensure_cuda_toolkit() -> str:
     """Make `nvcc` available and return the CUDA root, installing it if it is absent.
 
@@ -730,6 +779,7 @@ def main() -> int:
     #     against the numpy they will be imported beside.
     print("\n== core python dependencies ==")
     run(PIP + ["numpy<2", "h5py", "hydra-core", "omegaconf", "wandb"])
+    ensure_numpy1()
 
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
