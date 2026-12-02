@@ -711,6 +711,18 @@ def main() -> int:
     print("\n== CUDA toolkit ==")
     ensure_cuda_toolkit()
 
+    # ★ NOTHING INSTALLED h5py, AND EVERY CAPTURE IS AN .h5 FILE. Measured 2026-12-02: a
+    #   clean install finished and `momasplat check` reported "pipeline imports" MISSING with
+    #   ModuleNotFoundError: No module named 'h5py'. It was never noticed because omnigibson
+    #   pulls h5py in, so the environment this was developed in has had it all along -- and
+    #   docs/install.md explicitly tells readers they can proceed WITHOUT Isaac, since Isaac is
+    #   needed by one step. Such a reader got an environment that cannot open a single capture.
+    #   hydra-core and omegaconf are the same story one level along: sam2 is installed --no-deps
+    #   (its pins would move torch), so `import sam2` fails on hydra, and omnigibson was
+    #   supplying that too.
+    print("\n== core python dependencies ==")
+    run(PIP + ["h5py", "hydra-core", "omegaconf"])
+
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
     # --no-deps: these two are used from our patched checkouts, and their own pins would move torch.
@@ -764,6 +776,14 @@ def main() -> int:
         # libfaiss and libopenimageio are NOT pulled in automatically, and without them the
         # binary does not start at all -- measured: a conda install of colmap alone left this
         # environment with no libopenimageio and a colmap that could not load.
+        # ★ libfaiss MUST BE PINNED TO THE openblas BUILD, not just to a version.
+        #   conda-forge ships cpu_openblas_* and cpu_mkl_* for the same 1.10.0, and a fresh
+        #   solve picked cpu_mkl -- which pulled mkl 2026.2.1 and left colmap with THREE
+        #   libraries not found:
+        #       colmap: error while loading shared libraries: libmkl_intel_lp64.so.2
+        #   The environment that works has cpu_openblas_hfcc2109_0 and links openblas with
+        #   nothing missing. colmap itself was already build-pinned here; libfaiss was not,
+        #   and a version alone does not identify a package when BLAS variants exist.
         # libopenimageio is the 3.1 SERIES, not an exact patch. Measured 2026-12-02: the exact
         # patch this was built against (3.1.14.0) is no longer on conda-forge, so an exact pin
         # would now be unsatisfiable. `=3.1` resolves to 3.1.17.0, which pulls ffmpeg 9; a
@@ -781,7 +801,8 @@ def main() -> int:
         #   CUDA at all, so this costs nothing; and pinning it also brings cuda-version
         #   back from 12.9 to 12.4, so it repairs the mix rather than only preventing it.
         run([conda, "install", "-y", "-p", sys.prefix, "-c", "conda-forge",
-             "colmap=4.0.4=cpu_h19de2b4_2", "libfaiss=1.10.0", "libopenimageio=3.1",
+             "colmap=4.0.4=cpu_h19de2b4_2", "libfaiss=1.10.0=cpu_openblas*",
+             "libopenimageio=3.1",
              "cuda-cudart=" + CUDA_SERIES])
     else:
         print("  ! conda not found. Install the COLMAP binary yourself -- it is needed as a\n"

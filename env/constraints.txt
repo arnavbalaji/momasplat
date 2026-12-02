@@ -2,3 +2,11 @@
 # newer torch given the chance, which silently breaks Isaac Sim and gsplat.
 torch==2.6.0+cu124
 torchvision==0.21.0+cu124
+
+# numpy 2 BREAKS THE PURE-PYTHON pycolmap, which object splat training and the centroid
+# computation both import. Measured 2026-12-02 on a clean install that resolved numpy
+# 2.2.6: pycolmap_scene/scene_manager.py line 22 raises
+#     OverflowError: Python integer -1 out of bounds for uint64
+# The environment this was all developed in runs numpy 1.26.4, which BEHAVIOR-1K pins --
+# so nothing here ever pinned it, and an install that skips Isaac silently gets numpy 2.
+numpy<2
