@@ -91,9 +91,14 @@ will each happily pull a newer torch, which silently breaks Isaac and gsplat.
 It stops at the first step that fails, because that step's own error is the one worth reading.
 Run it again after fixing it; what already succeeded is skipped or cheap to repeat.
 
-Three of the steps compile CUDA extensions — the WildGaussians rasteriser, `simple_knn` and
-curobo — so expect a few minutes each with no output. Those are the only parts that build from
-source, and the scene splat and the IK respectively will not run without them.
+Four of the steps compile CUDA extensions — `fused-ssim`, the WildGaussians rasteriser,
+`simple_knn` and curobo — so expect a few minutes each with no output. Those are the only parts
+that build from source, and the scene splat and the IK respectively will not run without them.
+
+They need a CUDA **toolkit**, not just a driver: `nvcc`. BEHAVIOR-1K's `--cuda-version` only
+chooses the torch wheel, so if there is no system CUDA `install.py` installs
+`cuda-nvcc=12.4` + `cuda-cudart-dev=12.4` into the environment and exports `CUDA_HOME` for the
+builds. Set `CUDA_HOME` yourself to use a toolkit you already have.
 
 !!! tip "If `python` is Python 2 on your machine"
     It still is on many. `install.py` will say so and tell you to use `python3 install.py`

@@ -22,6 +22,18 @@ BEHAVIOR-1K's setup script calls a bare `pip`, so without one in the environment
 another environment's and installs there with no error. `install.py --check` reports this as
 its first line.
 
+**A pip step fails with `OSError: CUDA_HOME environment variable is not set`.**
+Four of them are CUDA extensions and need a toolkit, not just a driver. `install.py` installs
+one if there is none, so this means it was skipped or `CUDA_HOME` points somewhere without a
+`bin/nvcc`:
+
+```bash
+conda install -p "$CONDA_PREFIX" -c nvidia cuda-nvcc=12.4 cuda-cudart-dev=12.4 -y
+```
+
+12.4 to match the `torch==2.6.0+cu124` pin. `install.py --check` reports it as
+*CUDA toolkit (nvcc)*.
+
 **`momasplat: cannot find conda`.**
 Activate the environment and run it again — that path needs no conda at all:
 

@@ -125,6 +125,10 @@ def checks(il: bool):
          "gsplat and Isaac are compiled against it; a newer torch breaks both silently"),
         ("CUDA visible", "import torch; assert torch.cuda.is_available()",
          "generation needs a GPU"),
+        ("CUDA toolkit (nvcc)", None,   # a binary, like COLMAP -- handled separately
+         "four pip steps are torch CUDA extensions (fused-ssim, the WildGaussians rasteriser, "
+         "simple_knn, curobo) and each dies with `CUDA_HOME is not set` without it. "
+         "install.py installs cuda-nvcc=12.4 + cuda-cudart-dev=12.4 from the nvidia channel"),
         ("omnigibson", "import omnigibson",
          "install BEHAVIOR-1K first:  cd third_party/BEHAVIOR-1K && "
          "./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4  "
@@ -261,6 +265,52 @@ def require_submodules() -> None:
     sys.exit(1)
 
 
+def ensure_cuda_toolkit() -> str:
+    """Make `nvcc` available and return the CUDA root, installing it if it is absent.
+
+    ★★★ FOUR OF THE PIP INSTALLS BELOW ARE torch CUDAExtension BUILDS -- fused-ssim,
+        diff-gaussian-rasterization, simple-knn and curobo -- AND EVERY ONE OF THEM DIES WITH
+
+            OSError: CUDA_HOME environment variable is not set.
+
+        without a CUDA toolkit. Measured 2026-12-02 on a genuinely clean environment: it got as
+        far as fused-ssim and stopped. Nothing installed nvcc and nothing documented it.
+        BEHAVIOR-1K's setup.sh does NOT -- its `--cuda-version` only picks the torch wheel
+        index (setup.sh:35) -- and this box has no /usr/local/cuda at all. The environment that
+        works got `cuda-nvcc 12.4.131` and `cuda-cudart-dev 12.4.127` installed into it by
+        hand, months ago, which is exactly the kind of step that never reaches a release.
+
+    ★ AND RESOLVING IT IS NOT THE SAME AS HAVING IT. torch's own _find_cuda_home() reads
+      CUDA_HOME/CUDA_PATH, then `which nvcc`, then /usr/local/cuda -- so an env whose bin/nvcc
+      exists still reports CUDA_HOME=None when install.py is run with the env's interpreter
+      WITHOUT activating the env. Same trap as have(). We therefore export it ourselves.
+    """
+    root = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH")
+    if root and os.path.isfile(os.path.join(root, "bin", "nvcc")):
+        print(f"  CUDA_HOME already set: {root}")
+        return root
+    nvcc = have("nvcc") or ("/usr/local/cuda/bin/nvcc"
+                            if os.path.isfile("/usr/local/cuda/bin/nvcc") else None)
+    if not nvcc:
+        conda = find_conda()
+        if not conda:
+            sys.exit("install.py: no CUDA toolkit (nvcc) and no conda to install one with.\n"
+                     "  The splat rasterisers and curobo are CUDA extensions and cannot build\n"
+                     "  without it. Install CUDA 12.4 and set CUDA_HOME, then run this again.")
+        print("  no nvcc anywhere -- installing the 12.4 toolkit to match the torch cu124 pin")
+        run([conda, "install", "-p", sys.prefix, "-c", "nvidia",
+             "cuda-nvcc=12.4", "cuda-cudart-dev=12.4", "-y"])
+        nvcc = have("nvcc")
+        if not nvcc and not DRY:
+            sys.exit("install.py: installed cuda-nvcc and still cannot find nvcc under\n"
+                     "  %s\n  Set CUDA_HOME by hand and run this again." % sys.prefix)
+    root = os.path.dirname(os.path.dirname(nvcc)) if nvcc else sys.prefix
+    os.environ["CUDA_HOME"] = root
+    os.environ["PATH"] = os.path.join(root, "bin") + os.pathsep + os.environ.get("PATH", "")
+    print(f"  CUDA_HOME={root}  (exported for the builds below)")
+    return root
+
+
 def apply_upstream_patches() -> None:
     """Re-apply our changes to repositories we do not own.
 
@@ -359,6 +409,15 @@ def report(il: bool) -> int:
         if label == "COLMAP binary":
             c = have("colmap")
             good = bool(c) and quiet([c, "-h"])
+        elif label.startswith("CUDA toolkit"):
+            # Accept an nvcc the ENVIRONMENT holds even when it is not on PATH, which is the
+            # have() case; an explicit CUDA_HOME wins, and /usr/local/cuda is the system one.
+            n = (have("nvcc")
+                 or next((os.path.join(r, "bin", "nvcc") for r in
+                          (os.environ.get("CUDA_HOME"), os.environ.get("CUDA_PATH"),
+                           "/usr/local/cuda")
+                          if r and os.path.isfile(os.path.join(r, "bin", "nvcc"))), None))
+            good = bool(n) and quiet([n, "--version"])
         elif label.startswith("SAM-2 /"):
             miss = [p for p in WEIGHTS if not _big(p)]
             good = not miss
@@ -526,6 +585,9 @@ def main() -> int:
 
     print("\n== third-party patches ==")
     apply_upstream_patches()
+
+    print("\n== CUDA toolkit ==")
+    ensure_cuda_toolkit()
 
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
