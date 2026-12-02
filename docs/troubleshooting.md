@@ -62,6 +62,18 @@ conda install -p "$CONDA_PREFIX" -c nvidia cuda-cccl=12.4 -y  # or pin it to mat
 The cause is a toolkit pinned only in part — `cuda-nvcc` and `cuda-cudart-dev` at 12.4 with
 `cuda-cccl` left to resolve to 12.9. `install.py` pins all three and sets `CPATH`.
 
+**A CUDA build fails with `IndexError: list index out of range`, deep inside torch.**
+No GPU is visible, so torch cannot tell which architectures to build for — it enumerates visible
+devices and then indexes an empty list. A login node, a build host, or a container started
+without `--gpus` all look like this. Name the architectures yourself:
+
+```bash
+export TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9+PTX"
+```
+
+`install.py` sets that default when it finds no device, and leaves it alone when there is one
+(auto-detection then builds for your card only, which is much faster).
+
 **`momasplat: cannot find conda`.**
 Activate the environment and run it again — that path needs no conda at all:
 
