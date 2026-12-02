@@ -42,6 +42,12 @@ def ok(expr: str) -> bool:
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
+def quiet(cmd) -> bool:
+    """Run a probe without echoing it -- a report should not read like an install log."""
+    return subprocess.run(cmd, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
 def have(binary: str) -> bool:
     return shutil.which(binary) is not None
 
@@ -88,6 +94,9 @@ def checks(il: bool):
         ("lightglue", "import lightglue",
          "imported by vggt/dependency/vggsfm_utils.py, so the object stage dies without it -- "
          "after the frame filter has already run"),
+        ("SAM-2 / GroundingDINO weights", None,
+         "the segmentation stage. They are not in any repository and nothing else fetches "
+         "them, so without them the install looks complete and segmentation fails at runtime"),
         ("ffmpeg", None,
          "prep writes merged.mp4 and the scene stage REQUIRES it. A broken ffmpeg makes prep "
          "print an error and still exit 0, so this surfaces hours later as a missing file"),
@@ -152,6 +161,47 @@ def apply_upstream_patches() -> None:
                   f"patches/{name}.patch and docs on modifications.")
 
 
+def fetch_checkpoints(skip: bool) -> None:
+    """Download the SAM-2 and GroundingDINO weights.
+
+    These are not in any repository -- they are hundreds of megabytes each -- and nothing else
+    fetches them. Without them the install completes and then SEGMENTATION fails at runtime,
+    which is a long way from here. About 2.5 GB in total.
+    """
+    jobs = [
+        (os.path.join(HERE, "third_party", "sam2-momasplat", "checkpoints"), "*.pt", "SAM-2"),
+        (os.path.join(HERE, "third_party", "Grounded-SAM-2", "gdino_checkpoints"), "*.pth",
+         "GroundingDINO"),
+    ]
+    import glob as _glob
+    for d, pat, label in jobs:
+        sh = os.path.join(d, "download_ckpts.sh")
+        if not os.path.isfile(sh):
+            print(f"  ! {label}: no download script at {sh}")
+            continue
+        have_any = [f for f in _glob.glob(os.path.join(d, pat))
+                    if os.path.getsize(f) > 10 * 1024 * 1024]
+        if have_any:
+            print(f"  {label}: already downloaded ({len(have_any)} file(s))")
+            continue
+        if skip:
+            print(f"  {label}: SKIPPED -- run `bash {sh}` before the segmentation stage")
+            continue
+        print(f"  {label}: downloading (this is the slow part)")
+        run(["bash", sh], cwd=d)
+
+    # Grounded-SAM-2 loads SAM-2's weights from its own checkpoints/ directory, so link rather
+    # than download the same file twice.
+    link_dir = os.path.join(HERE, "third_party", "Grounded-SAM-2", "checkpoints")
+    src = os.path.join(HERE, "third_party", "sam2-momasplat", "checkpoints",
+                       "sam2.1_hiera_large.pt")
+    if os.path.isdir(link_dir) and os.path.isfile(src):
+        dst = os.path.join(link_dir, "sam2.1_hiera_large.pt")
+        if not os.path.exists(dst):
+            os.symlink(src, dst)
+            print(f"  linked {dst} -> {src}")
+
+
 def report(il: bool) -> int:
     print(f"\nMoMaSplat install check  ({sys.executable})\n")
     bad = []
@@ -163,11 +213,15 @@ def report(il: bool) -> int:
                     "fetch them, and every install step below reads from third_party/"))
     for label, test, why in checks(il):
         if label == "COLMAP binary":
-            good = have("colmap") and run(["colmap", "-h"], stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL).returncode == 0
+            good = have("colmap") and quiet(["colmap", "-h"])
+        elif label.startswith("SAM-2 /"):
+            import glob as _g
+            good = bool([f for f in
+                         _g.glob(os.path.join(HERE, "third_party", "sam2-momasplat",
+                                              "checkpoints", "*.pt"))
+                         if os.path.getsize(f) > 10 * 1024 * 1024])
         elif label == "ffmpeg":
-            good = have("ffmpeg") and run(["ffmpeg", "-version"], stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL).returncode == 0
+            good = have("ffmpeg") and quiet(["ffmpeg", "-version"])
         else:
             good = ok(test)
         print(f"  [{'ok' if good else 'MISSING'}] {label}")
@@ -212,6 +266,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="report what is missing and stop")
+    ap.add_argument("--no-checkpoints", action="store_true", dest="no_checkpoints",
+                    help="do not download the SAM-2 / GroundingDINO weights (~2.5 GB)")
     ap.add_argument("--il", action="store_true",
                     help="the policy-learning environment (momasplat_il) instead")
     a = ap.parse_args()
@@ -285,13 +341,15 @@ def main() -> int:
                "@2f23ca2ea9638cecad7f7220795210fc6b8353c3"])
 
     print("\n== video ==")
-    if not (have("ffmpeg") and run(["ffmpeg", "-version"], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL).returncode == 0):
+    if not (have("ffmpeg") and quiet(["ffmpeg", "-version"])):
         print("  ffmpeg will not start. The usual cause on an older system is libsystemd0 261, "
               "which needs GLIBC 2.32+; ffmpeg links it through pulseaudio. Downgrading is "
               "targeted and safe -- it is a leaf library:")
         if have("conda"):
             run(["conda", "install", "-y", "-c", "conda-forge", "libsystemd0=257.13"])
+
+    print("\n== model checkpoints ==")
+    fetch_checkpoints(a.no_checkpoints)
 
     print("\n== checking ==")
     return report(False)

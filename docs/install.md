@@ -33,8 +33,16 @@
     cd momasplat
     ```
 
-`--recurse-submodules` matters: the pipeline code lives in `third_party/`, and a plain clone
-leaves it empty. If you already cloned without it, `git submodule update --init --recursive`.
+`--recurse-submodules` matters: the pipeline code lives in `third_party/` as ten submodules,
+pinned at the commits this was run with. A plain clone leaves them empty and nothing works. If
+you already cloned without it:
+
+```bash
+git submodule update --init --recursive
+```
+
+`install.py` checks this before doing anything, because the first symptom of an empty submodule
+is a pip failure on a path that exists but holds nothing.
 
 ## 2. Install the simulator
 
@@ -55,8 +63,9 @@ python install.py
 ```
 
 That installs splatting, COLMAP, segmentation and object reconstruction into the active
-environment, in an order where a failure stops before the next step can confuse it, and verifies
-each one. Every `pip install` is constrained to `torch==2.6.0+cu124` — `transformers`, `timm`
+environment, applies our changes to the upstream repositories we cannot fork, downloads the
+SAM-2 and GroundingDINO weights (~2.5 GB — `--no-checkpoints` skips them), and verifies each
+step. It is ordered so a failure stops before the next step can confuse it. Every `pip install` is constrained to `torch==2.6.0+cu124` — `transformers`, `timm`
 and `kornia` will each happily pull a newer torch, which silently breaks Isaac and gsplat.
 
 ## 4. Check the install
