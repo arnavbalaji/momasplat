@@ -122,6 +122,19 @@ def checks(il: bool):
         ("gsplat", "import gsplat", "scene and object splat training"),
         ("nerfbaselines", "import nerfbaselines", "drives the scene splat"),
         ("wildgaussians", "import wildgaussians", "the scene splat method"),
+        # `import torch` first on purpose: these are torch extensions and importing one
+        # without torch fails on libc10.so, which reads as a broken build rather than as a
+        # missing import order.
+        ("diff_gaussian_rasterization",
+         "import torch, diff_gaussian_rasterization; diff_gaussian_rasterization._C",
+         "the WildGaussians rasteriser. wild-gaussians is installed --no-deps, so this CUDA "
+         "submodule is a separate install step and the scene splat cannot train without it"),
+        ("simple_knn", "import torch, simple_knn._C",
+         "wildgaussians/method.py imports distCUDA2 from it at module level, so the scene "
+         "splat fails before training starts"),
+        ("curobo", "import torch; from curobo.types.base import TensorDeviceType",
+         "the inverse kinematics that places the robot at the novel base pose. third_party/"
+         "curobo_src is cloned and has to be installed from it"),
         ("COLMAP binary", None,  # handled separately: it is a binary, not a module
          "the scene reconstruction. When it cannot start, the stage logs the loader error only "
          "into scene_colmap/sparse.log and the failure surfaces three layers later as the splat "
@@ -492,6 +505,22 @@ def main() -> int:
     # rasteriser does not compile against a current toolchain. Those are in the pinned commit.
     run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "wild-gaussians")])
     run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "fused-ssim")])
+    # ★ THESE THREE WERE MISSING AND THEY ARE NOT OPTIONAL. wild-gaussians is installed
+    #   --no-deps, so its two CUDA submodules came along for the ride on this machine and
+    #   would not have come along anywhere else -- and wildgaussians/method.py line 25 does
+    #   `from simple_knn._C import distCUDA2`, so the SCENE SPLAT cannot train without them.
+    #   curobo is the same story one stage along: curobo_src is cloned as a submodule and was
+    #   never installed, while local_og_session.py and og_rpc_server.py import it, which is
+    #   the IK that places the robot at the novel base pose.
+    #   --no-build-isolation: all three are torch CUDA extensions and need torch AT BUILD
+    #   TIME. Under isolation the build gets a fresh resolve, which the constraint blocks.
+    #   Expect several minutes each -- this is the only part of the install that compiles.
+    wgsub = os.path.join(HERE, "third_party", "wild-gaussians", "submodules")
+    run(PIP + ["--no-build-isolation", os.path.join(wgsub, "diff-gaussian-rasterization")])
+    run(PIP + ["--no-build-isolation", os.path.join(wgsub, "simple-knn")])
+
+    print("\n== inverse kinematics ==")
+    run(PIP + ["--no-build-isolation", os.path.join(HERE, "third_party", "curobo_src")])
 
     print("\n== COLMAP ==")
     conda = find_conda()
