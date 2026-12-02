@@ -33,7 +33,17 @@ Both schemas, because different stages read different ones. Navigation demos are
 the object stage needs them for scale and the object-to-scene bridge needs them for shared
 cameras. `prep` refuses and says so if either is missing.
 
-Then copy a `configs/recon_*.yaml` for your capture and point `raw_h5` and `input_dir` at it.
+Then copy a `configs/recon_*.yaml` for your capture. Six keys are yours, and three of them
+produce a wrong result rather than an error if left at someone else's values:
+
+| key | |
+|---|---|
+| `raw_h5`, `input_dir` | where the capture is and where prep writes |
+| `domain` | `sim` or `real` |
+| **`class_name`** | the text prompt GroundingDINO segments with — `"milk bottle"` here |
+| **`source_bgr`** | `true` for real recordings, `false` for simulated. Wrong, and red and blue swap through every stage |
+| **`intrinsics`** | your camera. A focal 3% off cost this project 4.9 dB of scene quality and 16 hours of training |
+
 Stage manipulation demos **across viewpoints** — a capture sampled from one parked position
 gives an object model with no angular baseline, whatever else you do.
 
