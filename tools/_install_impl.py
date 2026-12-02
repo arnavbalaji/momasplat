@@ -26,6 +26,12 @@ import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root, not tools/
 CONSTRAINTS = os.path.join(HERE, "env", "constraints.txt")
+
+# The CUDA minor every conda CUDA package is held to. It must match the torch pin in
+# env/constraints.txt (2.6.0+cu124), and EVERY component must be pinned to it: a partial
+# pin lets conda mix minors that each work alone and then disagree about where headers
+# live, which is how a clean install died on a missing <nv/target> that was installed.
+CUDA_SERIES = "12.4"
 PIP = [sys.executable, "-m", "pip", "install", "-c", CONSTRAINTS]
 
 
@@ -329,8 +335,9 @@ def ensure_cuda_toolkit() -> str:
         #       cuda_fp16.h:4100:10: fatal error: nv/target: No such file or directory
         #   on a machine where that header IS installed, three directories away. Pin all three
         #   to the same minor or they do not agree about where headers live.
-        run([conda, "install", "-p", sys.prefix, "-c", "nvidia",
-             "cuda-nvcc=12.4", "cuda-cudart-dev=12.4", "cuda-cccl=12.4", "-y"])
+        run([conda, "install", "-p", sys.prefix, "-c", "nvidia", "-y"]
+            + ["cuda-nvcc=" + CUDA_SERIES, "cuda-cudart-dev=" + CUDA_SERIES,
+               "cuda-cccl=" + CUDA_SERIES])
         nvcc = have("nvcc")
         if not nvcc and not DRY:
             sys.exit("install.py: installed cuda-nvcc and still cannot find nvcc under\n"
@@ -734,8 +741,16 @@ def main() -> int:
         # environment happens to be ACTIVE, which is usually base, while the pip half above
         # went into the environment that owns this interpreter. The two halves would then be
         # in different environments and COLMAP would not be importable where it is needed.
+        # ★ cuda-cudart MUST BE HELD HERE. Measured 2026-12-02 with conda's own dry run:
+        #   without it this solve UPGRADES cuda-cudart 12.4.127 -> 12.9.79 as a transitive
+        #   dependency, silently un-pinning what the toolkit step pinned and leaving the
+        #   environment mixing 12.4 and 12.9 CUDA packages -- the same disagreement that
+        #   cost the <nv/target> failure, one step later. The CPU COLMAP build needs no
+        #   CUDA at all, so this costs nothing; and pinning it also brings cuda-version
+        #   back from 12.9 to 12.4, so it repairs the mix rather than only preventing it.
         run([conda, "install", "-y", "-p", sys.prefix, "-c", "conda-forge",
-             "colmap=4.0.4=cpu_h19de2b4_2", "libfaiss=1.10.0", "libopenimageio=3.1"])
+             "colmap=4.0.4=cpu_h19de2b4_2", "libfaiss=1.10.0", "libopenimageio=3.1",
+             "cuda-cudart=" + CUDA_SERIES])
     else:
         print("  ! conda not found. Install the COLMAP binary yourself -- it is needed as a\n"
               "    binary AND as pycolmap, in the SAME environment, and the binary will not\n"

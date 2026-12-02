@@ -1038,6 +1038,21 @@ at once.
 install problem.** One `find $CONDA_PREFIX -path "*nv/target"` separated the two, and comparing
 against the environment that works named the version that differed.
 
+### A fourth instance, one step later, caught by `conda install --dry-run`
+
+The COLMAP step — `colmap` + `libfaiss` + `libopenimageio` from conda-forge — **upgrades
+`cuda-cudart` 12.4.127 → 12.9.79** as a transitive dependency, silently un-pinning what the
+toolkit step had just pinned. The CPU COLMAP build needs no CUDA at all; the bump arrives through
+the imaging stack.
+
+Holding it (`cuda-cudart=12.4`) is satisfiable and does better than prevent the bump: it also
+brings `cuda-version` back from 12.9 to 12.4, so it *repairs* a mixed environment rather than
+only avoiding one. All three pins now come from one `CUDA_SERIES` constant.
+
+★ **`conda install --dry-run` lists what a step will change to packages you did not name.** It
+found this in one command, before the install reached that step, and it is the only way to see a
+transitive version bump coming.
+
 ## The object stage dies on `GLIBC_2.34 not found`
 
 `open3d` does not import on an older system — its `libudev.so.1` wants GLIBC 2.34.
