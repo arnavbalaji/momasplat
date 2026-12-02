@@ -858,7 +858,27 @@ def main(argv=None):
         p.print_help()
         return 0
     a = p.parse_args(argv)
-    return a.fn(a)
+    try:
+        return a.fn(a)
+    except FileNotFoundError as e:
+        # ★ ONE HANDLER RATHER THAN A GUARD PER COMMAND. Every command reads artefacts named
+        #   by a config, and a missing one gave a 12-line traceback ending in `[Errno 2]` on
+        #   an absolute path -- which says nothing about WHICH stage makes that file. The
+        #   usual cause is simply an earlier stage not run yet, or MOMASPLAT_ROOT pointing at
+        #   a root that holds someone else's reconstruction. Both are fixed by a sentence.
+        #   Covers commands added later for free; MOMASPLAT_TRACEBACK=1 restores the trace.
+        if os.environ.get("MOMASPLAT_TRACEBACK") == "1":
+            raise
+        miss = getattr(e, "filename", None) or str(e)
+        print(f"\nmomasplat {a.cmd}: a file it needs is not there:\n    {miss}\n",
+              file=sys.stderr)
+        print("  This is almost always an artefact an earlier stage has not written yet.\n"
+              f"  `momasplat show --domain <domain>` prints every path this run will read,\n"
+              f"  and docs/pipeline.md's table says which stage writes which.\n", file=sys.stderr)
+        print("  If the path looks like someone else's tree, set your own data root:\n"
+              "      export MOMASPLAT_ROOT=/path/to/your/data\n", file=sys.stderr)
+        print("  MOMASPLAT_TRACEBACK=1 for the full traceback.\n", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

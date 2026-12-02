@@ -85,6 +85,7 @@ Everything here has a working default; these are the overrides.
 | `MOMASPLAT_WANDB` | unset | log to wandb; off by default so no account is needed |
 | `MOMASPLAT_STRICT_GAUGE` | unset | make the stale-gauge warning refuse instead of warn |
 | `MOMASPLAT_OBS_MAX` | 35 | `object-poses`: drop rotations facing a bearing no camera saw |
+| `MOMASPLAT_TRACEBACK` | unset | show the full traceback instead of a one-paragraph message |
 
 ## What each stage produces
 
