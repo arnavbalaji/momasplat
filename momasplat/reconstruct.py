@@ -63,6 +63,9 @@ def load(domain: str) -> dict:
     base = yaml.safe_load(open(os.path.join(CONFIGS, "recon_base.yaml")))
     dom = yaml.safe_load(open(path))
     cfg = _cfg._deep_merge(base, dom)
+    # MOMASPLAT_ROOT, and the refusal when it points nowhere. Shared with config.load; this
+    # call is what was missing, so `reconstruct` used our paths whatever the reader set.
+    _cfg.resolve_root(cfg)
     cfg["conda_bin"] = _find_conda(cfg.get("conda_bin"))
     # ${repo_root} lets configs point at third_party/<repo> instead of hard-coding an absolute
     # path under one person's home. HERE is this checkout's root.
@@ -287,7 +290,7 @@ def _clear(cfg: dict, step: str) -> None:
 _LIVE_MARKERS = ("il_frames_padded", "scene_colmap", "shared_frames_merged", "merged.mp4")
 
 
-def _guard_inplace(cfg: dict, steps: list, force: bool) -> None:
+def _guard_inplace(cfg: dict, steps: list, force: bool, dry: bool = False) -> None:
     """Refuse to overwrite a reconstruction that already exists, unless asked explicitly.
 
     The shipped domain configs point `input_dir` at the live trees, where the existing
@@ -301,7 +304,11 @@ def _guard_inplace(cfg: dict, steps: list, force: bool) -> None:
     out = cfg.get("input_dir", "")
     present = [m for m in _LIVE_MARKERS if os.path.exists(os.path.join(out, m))]
     if not present:
-        _stamp_tree(cfg)
+        # Stamping is the one thing this function WRITES, so it is the reason the guard used
+        # to be skipped on a dry run -- which made --dry-run print a prep command the real
+        # run would refuse outright. Suppress the write instead of suppressing the check.
+        if not dry:
+            _stamp_tree(cfg)
         return
     # A tree this CLI built itself is not a tree to protect. Asking only whether a directory
     # "looks reconstructed" would also refuse `--force` on a throwaway tree created minutes
@@ -630,8 +637,12 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
     # Guard only the destructive cases: `--step prep` re-extracts the whole tree and `--force`
     # deletes a stage's outputs, while resuming with track/scene/object is additive and is the
     # normal way to continue after the mask-verification stop.
-    if not dry and ("prep" in steps or force):
-        _guard_inplace(cfg, steps, force)
+    if "prep" in steps or force:
+        # ★ RUN IT ON A DRY RUN TOO. `--dry-run --step prep` against a live tree used to print
+        #   the extraction command and exit 0, while the real run refuses with rc=2 -- so the
+        #   one case where a dry run matters most was the one it got wrong. It writes nothing
+        #   in dry mode; the refusal is the same, and so is the exit code.
+        _guard_inplace(cfg, steps, force, dry=dry)
 
     for s in steps:
         if force and not dry:

@@ -57,6 +57,31 @@ def find_conda(configured=None) -> str:
         "configs/base.yaml.")
 
 
+def resolve_root(cfg: dict) -> dict:
+    """Apply MOMASPLAT_ROOT and refuse a root that is not there. Mutates and returns cfg.
+
+    ★ `root` is the DATA root -- where captures and runs live -- and it is the one value in
+      these configs that cannot be right for two different machines. MOMASPLAT_ROOT overrides
+      it so a reader does not have to edit eleven YAML files, while an unset variable leaves
+      the config's own value untouched (so existing checkouts keep working unchanged).
+
+    ★ THIS IS SHARED BECAUSE IT WAS NOT, AND RECONSTRUCTION SILENTLY IGNORED THE VARIABLE.
+      `config.load` honoured MOMASPLAT_ROOT and `reconstruct.load` did not, so a reader who
+      set it and ran the FIRST command in the quickstart got our paths instead of theirs --
+      with no warning, because `${root}` expanded happily to the config's own value. Same
+      reasoning as find_conda living here: one implementation, two entry points.
+    """
+    cfg["root"] = os.environ.get("MOMASPLAT_ROOT") or cfg["root"]
+    if not os.path.isdir(cfg["root"]):
+        raise SystemExit(
+            f"momasplat: the data root {cfg['root']!r} does not exist.\n"
+            "  This is where captures and runs live; it is machine-specific and every config\n"
+            "  inherits it. Point it at yours with:\n"
+            "      export MOMASPLAT_ROOT=/path/to/your/data\n"
+            "  or edit `root:` in the config you are running.")
+    return cfg
+
+
 def _expand(node, vars_: dict):
     if isinstance(node, str):
         return _VAR.sub(lambda m: str(vars_.get(m.group(1), m.group(0))), node)
@@ -118,18 +143,7 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
     # Commands that derive a default output name need the variant; without it they
     # cannot tell two reconstructions of the same domain and demo apart.
     cfg["variant"] = variant
-    # ★ `root` is the DATA root -- where captures and runs live -- and it is the one value in
-    #   these configs that cannot be right for two different machines. MOMASPLAT_ROOT overrides
-    #   it so a reader does not have to edit eleven YAML files, while an unset variable leaves
-    #   the config's own value untouched (so existing checkouts keep working unchanged).
-    cfg["root"] = os.environ.get("MOMASPLAT_ROOT") or cfg["root"]
-    if not os.path.isdir(cfg["root"]):
-        raise SystemExit(
-            f"momasplat: the data root {cfg['root']!r} does not exist.\n"
-            "  This is where captures and runs live; it is machine-specific and every config\n"
-            "  inherits it. Point it at yours with:\n"
-            "      export MOMASPLAT_ROOT=/path/to/your/data\n"
-            "  or edit `root:` in the config you are running.")
+    resolve_root(cfg)
     cfg = _expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE})
     cfg["conda_bin"] = find_conda(cfg.get("conda_bin"))
 
