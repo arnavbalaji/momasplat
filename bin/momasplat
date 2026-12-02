@@ -16,20 +16,23 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_NAME="${MOMASPLAT_ENV:-momasplat_gen}"
 
-# Find conda: $CONDA_EXE first, then the usual local installs.
+# Find conda, in the same order as momasplat/config.py's find_conda() so the shell wrapper and
+# the Python both behave the same: $CONDA_EXE, then PATH, then the usual install locations.
 CONDA="${CONDA_EXE:-}"
-for c in "$HOME/miniconda3/bin/conda" /data-local/arnavb21/miniconda3/bin/conda \
-         "$HOME/miniforge3/bin/conda" "$HOME/anaconda3/bin/conda"; do
+[ -n "$CONDA" ] || CONDA="$(command -v conda 2>/dev/null || true)"
+for c in "$HOME/miniconda3/bin/conda" "$HOME/miniforge3/bin/conda" "$HOME/anaconda3/bin/conda"; do
   [ -n "$CONDA" ] && break
   [ -x "$c" ] && CONDA="$c"
 done
 if [ -z "$CONDA" ]; then
-  echo "momasplat: cannot find conda. Set CONDA_EXE to your conda binary." >&2
+  echo "momasplat: cannot find conda." >&2
+  echo "           Set CONDA_EXE to your conda binary, or put conda on PATH." >&2
   exit 1
 fi
 PY="$("$CONDA" run -n "$ENV_NAME" python -c 'import sys; print(sys.executable)' 2>/dev/null | tail -1)"
 if [ -z "$PY" ] || [ ! -x "$PY" ]; then
-  echo "momasplat: conda env '$ENV_NAME' not found. See INSTALL.md." >&2
+  echo "momasplat: conda env '$ENV_NAME' not found." >&2
+  echo "           Create it and run \`python install.py\` -- see docs/install.md." >&2
   echo "           (override with MOMASPLAT_ENV=<name>)" >&2
   exit 1
 fi
