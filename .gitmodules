@@ -1,0 +1,36 @@
+[submodule "third_party/pipeline-momasplat"]
+	path = third_party/pipeline-momasplat
+	url = https://github.com/arnavbalaji/pipeline-momasplat.git
+	branch = momasplat-release
+[submodule "third_party/3dmoma-action-generation"]
+	path = third_party/3dmoma-action-generation
+	url = https://github.com/arnavbalaji/3dmoma-action-generation.git
+	branch = momasplat-release
+[submodule "third_party/epic-fields-code"]
+	path = third_party/epic-fields-code
+	url = https://github.com/arnavbalaji/epic-fields-code.git
+	branch = momasplat-release
+[submodule "third_party/Fastvggt"]
+	path = third_party/Fastvggt
+	url = https://github.com/arnavbalaji/Fastvggt.git
+	branch = momasplat-release
+[submodule "third_party/object-gsplat"]
+	path = third_party/object-gsplat
+	url = https://github.com/arnavbalaji/object-gsplat.git
+	branch = momasplat-release
+[submodule "third_party/sam2-momasplat"]
+	path = third_party/sam2-momasplat
+	url = https://github.com/arnavbalaji/sam2-momasplat.git
+	branch = momasplat-release
+[submodule "third_party/BEHAVIOR-1K"]
+	path = third_party/BEHAVIOR-1K
+	url = https://github.com/StanfordVL/BEHAVIOR-1K.git
+[submodule "third_party/Grounded-SAM-2"]
+	path = third_party/Grounded-SAM-2
+	url = https://github.com/IDEA-Research/Grounded-SAM-2.git
+[submodule "third_party/curobo_src"]
+	path = third_party/curobo_src
+	url = https://github.com/StanfordVL/curobo.git
+[submodule "third_party/fused-ssim"]
+	path = third_party/fused-ssim
+	url = https://github.com/rahul-goel/fused-ssim.git

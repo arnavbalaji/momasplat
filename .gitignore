@@ -4,8 +4,6 @@ __pycache__/
 runs/
 # machine-specific export: a reference for resolving a version disagreement, not a recipe
 env/environment.yml
-# until submodules replace the symlinks (see docs/GIT_SETUP.md)
-third_party/
 
 # experiment configs that point at scratch directories -- not part of the release
 configs/*_armA*.yaml

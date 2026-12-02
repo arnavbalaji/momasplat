@@ -94,9 +94,73 @@ def checks(il: bool):
     ]
 
 
+# ---------------------------------------------------------------------------------------------
+# third_party/ is submodules. A plain `git clone` leaves them empty, and the first symptom is a
+# pip install failing on a path that exists but holds nothing -- which reads like a broken
+# package rather than a missing checkout.
+# ---------------------------------------------------------------------------------------------
+NEEDED = ["pipeline-momasplat", "3dmoma-action-generation", "epic-fields-code", "Fastvggt",
+          "object-gsplat", "sam2-momasplat", "BEHAVIOR-1K", "Grounded-SAM-2", "curobo_src",
+          "fused-ssim"]
+
+
+def check_submodules() -> list:
+    missing = []
+    for name in NEEDED:
+        d = os.path.join(HERE, "third_party", name)
+        if not os.path.isdir(d) or not os.listdir(d):
+            missing.append(name)
+    return missing
+
+
+def require_submodules() -> None:
+    missing = check_submodules()
+    if not missing:
+        return
+    print("\ninstall.py: third_party/ is empty for:\n")
+    for m in missing:
+        print(f"    third_party/{m}")
+    print("\n  These are git submodules and a plain clone does not fetch them:\n"
+          "      git submodule update --init --recursive\n"
+          "  or clone with --recurse-submodules next time.\n")
+    sys.exit(1)
+
+
+def apply_upstream_patches() -> None:
+    """Re-apply our changes to repositories we do not own.
+
+    Most third_party repos are pinned at OUR commits, so their changes travel with the
+    submodule. BEHAVIOR-1K is upstream and cannot be pushed to, so its one change is carried as
+    a patch and has to be applied after checkout. An already-patched tree is left alone.
+    """
+    for name in ("BEHAVIOR-1K",):
+        patch = os.path.join(HERE, "patches", f"{name}.patch")
+        repo = os.path.join(HERE, "third_party", name)
+        if not (os.path.isfile(patch) and os.path.isdir(repo)):
+            continue
+        applied = subprocess.run(["git", "apply", "--check", "--reverse", patch], cwd=repo,
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL).returncode == 0
+        if applied:
+            print(f"  {name}: already patched")
+            continue
+        r = run(["git", "apply", patch], cwd=repo)
+        if r.returncode == 0:
+            print(f"  {name}: patch applied")
+        else:
+            print(f"  ! {name}: patch did NOT apply. The pipeline may still run; see "
+                  f"patches/{name}.patch and docs on modifications.")
+
+
 def report(il: bool) -> int:
     print(f"\nMoMaSplat install check  ({sys.executable})\n")
     bad = []
+    missing_sub = check_submodules()
+    if missing_sub:
+        print(f"  [MISSING] third_party/ ({len(missing_sub)} submodules not checked out)")
+        bad.append(("third_party submodules",
+                    "run `git submodule update --init --recursive`; a plain clone does not "
+                    "fetch them, and every install step below reads from third_party/"))
     for label, test, why in checks(il):
         if label == "COLMAP binary":
             good = have("colmap") and run(["colmap", "-h"], stdout=subprocess.DEVNULL,
@@ -163,6 +227,8 @@ def main() -> int:
               "files, one of which stops the trainer after its second optimisation step.\n")
         return report(True)
 
+    require_submodules()
+
     if not os.path.isfile(CONSTRAINTS):
         sys.exit(f"install.py: {CONSTRAINTS} is missing; it pins torch for every step below.")
 
@@ -174,10 +240,19 @@ def main() -> int:
                  "page.\n  Everything below is constrained to it, so installing now would "
                  "build against the wrong torch.")
 
+    print("\n== third-party patches ==")
+    apply_upstream_patches()
+
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
     # --no-deps: these two are used from our patched checkouts, and their own pins would move torch.
-    run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "wild-gaussians")])
+    wg = os.path.join(HERE, "third_party", "wild-gaussians")
+    if os.path.isdir(wg) and os.listdir(wg):
+        run(PIP + ["--no-deps", "-e", wg])
+    else:
+        print("  ! third_party/wild-gaussians is not present. Its CUDA submodules need our "
+              "added\n    #include <cstdint> / <float.h>, without which the rasteriser does "
+              "not compile.\n    See patches/wild-gaussians.patch.")
     run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "fused-ssim")])
 
     print("\n== COLMAP ==")
