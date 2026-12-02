@@ -720,8 +720,16 @@ def main() -> int:
     #   hydra-core and omegaconf are the same story one level along: sam2 is installed --no-deps
     #   (its pins would move torch), so `import sam2` fails on hydra, and omnigibson was
     #   supplying that too.
+    #   ★ AND numpy IS NAMED HERE, NOT LEFT TO THE CONSTRAINT FILE. Measured 2026-12-02, the
+    #     constraint ALONE DID NOT TAKE: env/constraints.txt pins numpy<2, the install ran
+    #     clean, and the environment still had numpy 2.2.6. pip's -c applies to what it
+    #     RESOLVES, and h5py asks for numpy>=1.19, which 2.2.6 already satisfied -- so numpy
+    #     never entered the resolution and was never downgraded. A constraint bounds a version
+    #     pip is choosing; it does not revisit one that is already good enough.
+    #     This must also stay AHEAD of the CUDA builds below, so the extensions are compiled
+    #     against the numpy they will be imported beside.
     print("\n== core python dependencies ==")
-    run(PIP + ["h5py", "hydra-core", "omegaconf"])
+    run(PIP + ["numpy<2", "h5py", "hydra-core", "omegaconf"])
 
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
