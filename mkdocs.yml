@@ -60,5 +60,3 @@ nav:
     - Reviewing this pipeline: reviewing.md
     - Modifications to third-party code: modifications.md
     - Running on a second machine: second-machine.md
-    - Git and submodules: git-setup.md
-    - Publishing the release: publishing.md

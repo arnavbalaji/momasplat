@@ -17,7 +17,14 @@ interaction, not just a static background.
 - [Pipeline](pipeline.md) — every stage, what it reads and writes, and every configuration key
 - [Reproducing a capture](reproduce.md) — raw recordings to generated demos on **your own data**, with the number to check at each stage
 - [Policy learning](policy-learning.md) — training on the generated demonstrations
-- [Troubleshooting](troubleshooting.md) — what goes wrong, how to recognise it, and what to do
+- [Troubleshooting](troubleshooting.md) — the failures that actually happen, and what to do about them
+
+!!! tip "Using an AI agent to help you set this up?"
+    Hand it
+    [`AGENTS_REF.md`](https://github.com/arnavbalaji/momasplat/blob/main/AGENTS_REF.md)
+    from the repository. It is the long-form record of every failure mode, what caused it, and
+    the measurement that settled it — deliberately kept out of these pages, because it is only
+    useful once something has gone wrong.
 
 ## Key Features
 
