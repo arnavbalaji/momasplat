@@ -30,6 +30,7 @@ PIP = [sys.executable, "-m", "pip", "install", "-c", CONSTRAINTS]
 
 
 DRY = False
+REBUILD = False
 
 
 def run(cmd, must=True, **kw):
@@ -58,6 +59,27 @@ def ok(expr: str) -> bool:
     it. That exact mistake took down the object stage here."""
     return subprocess.run([sys.executable, "-c", expr],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def built(module: str, label: str) -> bool:
+    """True if `module` already imports, meaning its CUDA extension is built.
+
+    ★ THE FOUR CUDA BUILDS ARE THE ONLY EXPENSIVE STEPS HERE -- minutes each, and nothing
+      caches them, so an `-e` reinstall recompiles from scratch. install.py stops at the first
+      failure and tells you to run it again, promising the earlier steps are "skipped or cheap
+      to repeat"; for these four that was simply false, and a reader who hit the fourth failure
+      paid for the first three compiles every attempt. Measured 2026-12-02 while fixing three
+      clean-install defects in a row: each retry spent ~5 min rebuilding fused-ssim first.
+
+    `import torch` comes first because these extensions link libc10 and a bare
+    `import simple_knn._C` fails on the shared library without it.
+    """
+    if REBUILD or DRY:
+        return False
+    if not ok("import torch; import %s" % module):
+        return False
+    print("  %s: already built -- skipping (--rebuild forces it)" % label)
+    return True
 
 
 def quiet(cmd) -> bool:
@@ -563,11 +585,14 @@ def main() -> int:
                     help="print every command without running any of them")
     ap.add_argument("--no-checkpoints", action="store_true", dest="no_checkpoints",
                     help="do not download the SAM-2 / GroundingDINO weights (~2.5 GB)")
+    ap.add_argument("--rebuild", action="store_true",
+                    help="recompile the CUDA extensions even if they already import")
     ap.add_argument("--il", action="store_true",
                     help="the policy-learning environment (momasplat_il) instead")
     a = ap.parse_args()
-    global DRY
+    global DRY, REBUILD
     DRY = a.dry_run
+    REBUILD = a.rebuild
     if DRY:
         print("\n-- dry run: nothing below is executed --")
 
@@ -669,8 +694,9 @@ def main() -> int:
     #   nvcc's:  "The detected CUDA version (12.4) mismatches the version that was used to
     #   compile PyTorch (13.0)". The env's torch was 2.6.0+cu124 the whole time. Building
     #   against the installed torch is also the only correct thing: this is an extension FOR it.
-    run(PIP + ["--no-build-isolation", "--no-deps", "-e",
-               os.path.join(HERE, "third_party", "fused-ssim")])
+    if not built("fused_ssim_cuda", "fused-ssim"):
+        run(PIP + ["--no-build-isolation", "--no-deps", "-e",
+                   os.path.join(HERE, "third_party", "fused-ssim")])
     # ★ THESE THREE WERE MISSING AND THEY ARE NOT OPTIONAL. wild-gaussians is installed
     #   --no-deps, so its two CUDA submodules came along for the ride on this machine and
     #   would not have come along anywhere else -- and wildgaussians/method.py line 25 does
@@ -682,11 +708,16 @@ def main() -> int:
     #   TIME. Under isolation the build gets a fresh resolve, which the constraint blocks.
     #   Expect several minutes each -- this is the only part of the install that compiles.
     wgsub = os.path.join(HERE, "third_party", "wild-gaussians", "submodules")
-    run(PIP + ["--no-build-isolation", os.path.join(wgsub, "diff-gaussian-rasterization")])
-    run(PIP + ["--no-build-isolation", os.path.join(wgsub, "simple-knn")])
+    if not built("diff_gaussian_rasterization", "diff-gaussian-rasterization"):
+        run(PIP + ["--no-build-isolation",
+                   os.path.join(wgsub, "diff-gaussian-rasterization")])
+    if not built("simple_knn._C", "simple-knn"):
+        run(PIP + ["--no-build-isolation", os.path.join(wgsub, "simple-knn")])
 
     print("\n== inverse kinematics ==")
-    run(PIP + ["--no-build-isolation", os.path.join(HERE, "third_party", "curobo_src")])
+    if not built("curobo", "curobo"):
+        run(PIP + ["--no-build-isolation",
+                   os.path.join(HERE, "third_party", "curobo_src")])
 
     print("\n== COLMAP ==")
     conda = find_conda()
