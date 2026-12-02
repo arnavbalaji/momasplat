@@ -76,7 +76,30 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
     layer, not a third domain -- every domain difference still lives in real.yaml / sim.yaml.
     """
     if domain not in ("sim", "real"):
-        raise SystemExit(f"domain must be 'sim' or 'real', got {domain!r}")
+        # ★ THE LIKELY MISTAKE IS NAMING A VARIANT OR A RECONSTRUCTION CONFIG HERE, and the
+        #   bare "must be sim or real" does not say so. I made this error myself: a variant is
+        #   the same domain against different artefacts, so it goes in --variant, and the
+        #   recon_* files are `reconstruct --domain` values. Say which the name looks like.
+        _files = os.listdir(CONFIGS)
+        msg = [f"momasplat: --domain must be 'sim' or 'real', got {domain!r}."]
+        # Test the recon_ prefix FIRST: `recon_sim.yaml` is itself a file, so the variant
+        # branch below matched it and told the reader to use `--variant recon_sim`, which is
+        # nonsense. Caught by running all four spellings rather than the one I had in mind.
+        if domain.startswith("recon_") or f"recon_{domain}.yaml" in _files:
+            short = domain[len("recon_"):] if domain.startswith("recon_") else domain
+            msg += [f"  {domain!r} names a RECONSTRUCTION config, not a generation domain.",
+                    f"  Those are `momasplat reconstruct --domain {short}` values."]
+        elif f"{domain}.yaml" in _files:
+            d = "real" if "real" in domain else "sim"
+            msg += [f"  configs/{domain}.yaml is a VARIANT, not a domain. You want:",
+                    f"      --domain {d} --variant {domain}"]
+        else:
+            avail = sorted(f[:-5] for f in _files if f.endswith(".yaml")
+                           and f[:-5] not in ("base", "sim", "real")
+                           and not f.startswith("recon_"))
+            msg += ["  A variant points the same domain at different artefacts:",
+                    f"      --domain sim|real --variant <{'|'.join(avail)}>"]
+        raise SystemExit("\n".join(msg))
     base = yaml.safe_load(open(os.path.join(CONFIGS, "base.yaml")))
     dom = yaml.safe_load(open(os.path.join(CONFIGS, f"{domain}.yaml")))
     cfg = _deep_merge(base, dom)

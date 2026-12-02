@@ -45,8 +45,23 @@ def _find_conda(configured):
 
 
 def load(domain: str) -> dict:
+    # ★ ACCEPT THE CONFIG'S OWN STEM AS WELL AS THE SHORT NAME. The configs are called
+    #   `recon_sim.yaml` and the docs say `--domain <config>`, so a reader very reasonably
+    #   types `--domain recon_sim` -- which used to build `recon_recon_sim.yaml` and raise a
+    #   bare FileNotFoundError traceback. Both spellings now work.
+    if domain.startswith("recon_"):
+        domain = domain[len("recon_"):]
+    path = os.path.join(CONFIGS, f"recon_{domain}.yaml")
+    if not os.path.exists(path):
+        avail = sorted(f[len("recon_"):-len(".yaml")] for f in os.listdir(CONFIGS)
+                       if f.startswith("recon_") and f.endswith(".yaml") and f != "recon_base.yaml")
+        raise SystemExit(
+            f"momasplat: no reconstruction config {os.path.basename(path)}.\n"
+            f"  `--domain` here names a RECONSTRUCTION config, not sim/real. Available:\n"
+            + "".join(f"      {a}\n" for a in avail)
+            + "  Add your own as configs/recon_<name>.yaml; docs/pipeline.md describes the layering.")
     base = yaml.safe_load(open(os.path.join(CONFIGS, "recon_base.yaml")))
-    dom = yaml.safe_load(open(os.path.join(CONFIGS, f"recon_{domain}.yaml")))
+    dom = yaml.safe_load(open(path))
     cfg = _cfg._deep_merge(base, dom)
     cfg["conda_bin"] = _find_conda(cfg.get("conda_bin"))
     # ${repo_root} lets configs point at third_party/<repo> instead of hard-coding an absolute

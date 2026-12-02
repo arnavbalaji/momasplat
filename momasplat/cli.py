@@ -763,7 +763,7 @@ def main(argv=None):
     ck.set_defaults(fn=_check_install)
 
     g = sub.add_parser("generate", help="run generation for one demo")
-    g.add_argument("--domain", required=True, choices=["sim", "real"])
+    g.add_argument("--domain", required=True, metavar="{sim,real}")
     g.add_argument("--demo"); g.add_argument("--samples", type=int)
     g.add_argument("--gpu"); g.add_argument("--run")
     g.add_argument("--set", action="append", metavar="KEY=VALUE")
@@ -782,7 +782,7 @@ def main(argv=None):
                             "--recon <reconstruction config>"))
 
     dm = sub.add_parser("demos", help="list demos that can actually be generated")
-    dm.add_argument("--domain", required=True, choices=["sim", "real"])
+    dm.add_argument("--domain", required=True, metavar="{sim,real}")
     dm.add_argument("--variant", help="extra config layer, as for `generate`")
     dm.set_defaults(fn=_demos)
 
@@ -811,7 +811,7 @@ def main(argv=None):
 
     b = sub.add_parser("bridge",
                        help="derive the odometry->scene Sim(3) for one demo (see bridge.py)")
-    b.add_argument("--domain", required=True, choices=["sim", "real"])
+    b.add_argument("--domain", required=True, metavar="{sim,real}")
     b.add_argument("--demo", required=True)
     b.add_argument("--offset", type=int, required=True,
                    help="LOCAL = GLOBAL - offset for this demo; see momasplat/bridge.py")
@@ -830,7 +830,7 @@ def main(argv=None):
 
     op = sub.add_parser("object-poses",
                         help="rebuild the object-pose npz, anchor-free (no gripper term)")
-    op.add_argument("--domain", required=True, choices=["sim", "real"])
+    op.add_argument("--domain", required=True, metavar="{sim,real}")
     op.add_argument("--demo", required=True)
     op.add_argument("--variant", help="extra config layer, as for `generate`")
     op.add_argument("--out", help="where to write the npz")
@@ -850,7 +850,7 @@ def main(argv=None):
     su.set_defaults(fn=_scene_up)
 
     w = sub.add_parser("show", help="print the resolved config")
-    w.add_argument("--domain", required=True, choices=["sim", "real"])
+    w.add_argument("--domain", required=True, metavar="{sim,real}")
     w.add_argument("--variant", help="extra config layer, as for `generate`")
     w.set_defaults(fn=_show)
 
