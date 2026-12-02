@@ -752,7 +752,15 @@ def main() -> int:
 
     print("\n== COLMAP ==")
     conda = find_conda()
-    if conda:
+    # Skip a COLMAP that already works, for the same reason the CUDA builds skip: this solve
+    # touches several hundred packages and takes minutes, and a re-run after a LATER failure
+    # should not pay for it again. `colmap -h` is the right test and not a weaker one -- the
+    # binary does not start at all without libfaiss and libopenimageio, which is the whole
+    # reason this step installs three things rather than one.
+    _c = None if (REBUILD or DRY) else have("colmap")
+    if _c and quiet([_c, "-h"]):
+        print("  colmap already installed and starts: %s (--rebuild forces it)" % _c)
+    elif conda:
         # libfaiss and libopenimageio are NOT pulled in automatically, and without them the
         # binary does not start at all -- measured: a conda install of colmap alone left this
         # environment with no libopenimageio and a colmap that could not load.
