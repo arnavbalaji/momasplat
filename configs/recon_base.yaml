@@ -6,7 +6,7 @@
 #   plus fastvggt for the object filter. All five are now `momasplat_gen`.
 #   (colmap needs the binary AND pycolmap in the same env; momasplat_gen has both.)
 # ─────────────────────────────────────────────────────────────────────────────
-env_name: momasplat_gen
+env_name: ${env}            # MOMASPLAT_ENV overrides; see docs/install.md
 repo: ${repo_root}/third_party/pipeline-momasplat
 # A HINT, not a requirement -- resolved the same way as in configs/base.yaml.
 conda_bin: conda

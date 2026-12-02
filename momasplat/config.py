@@ -52,9 +52,22 @@ def find_conda(configured=None) -> str:
     raise SystemExit(
         "momasplat: cannot find conda.\n"
         "  Easiest fix -- activate the environment and run this again:\n"
-        "      conda activate momasplat_gen\n"
+        f"      conda activate {env_name()}\n"
         "  Or: export MOMASPLAT_CONDA=/path/to/bin/conda, or set `conda_bin` in "
         "configs/base.yaml.")
+
+
+def env_name() -> str:
+    """The conda environment every shelled-out stage runs in.
+
+    ★ MOMASPLAT_ENV WAS HONOURED BY `bin/momasplat` AND BY NOTHING ELSE, while
+      docs/install.md told readers that BEHAVIOR-1K's `--new-env` (which creates `behavior`)
+      works if they "set MOMASPLAT_ENV=behavior and everything here uses it". It did not:
+      `env_name`, `ik_conda_env` and `gsplat_env` were the literal string in the YAML, so
+      every stage would have run `conda run -n momasplat_gen` against an env that does not
+      exist. The configs now say `${env}` and this is what fills it.
+    """
+    return os.environ.get("MOMASPLAT_ENV") or "momasplat_gen"
 
 
 def resolve_root(cfg: dict) -> dict:
@@ -144,7 +157,8 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
     # cannot tell two reconstructions of the same domain and demo apart.
     cfg["variant"] = variant
     resolve_root(cfg)
-    cfg = _expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE})
+    cfg = _expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE,
+                        "env": env_name()})
     cfg["conda_bin"] = find_conda(cfg.get("conda_bin"))
 
     demo = (cfg.get("demo_names") or [cfg.get("default_demo")])[0]

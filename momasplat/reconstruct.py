@@ -69,7 +69,8 @@ def load(domain: str) -> dict:
     cfg["conda_bin"] = _find_conda(cfg.get("conda_bin"))
     # ${repo_root} lets configs point at third_party/<repo> instead of hard-coding an absolute
     # path under one person's home. HERE is this checkout's root.
-    return _cfg._expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE})
+    return _cfg._expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE,
+                              "env": _cfg.env_name()})
 
 
 def _env(cfg: dict) -> dict:

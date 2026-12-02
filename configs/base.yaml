@@ -113,8 +113,8 @@ auto_viz_sample: false
 # the active environment, your home directory and the directory holding this checkout are all
 # tried before it gives up with an instruction.
 conda_bin: conda
-ik_conda_env: momasplat_gen
-gsplat_env: momasplat_gen
+ik_conda_env: ${env}        # MOMASPLAT_ENV overrides; see docs/install.md
+gsplat_env: ${env}          # MOMASPLAT_ENV overrides
 # NOT read by anything the CLI runs -- gsplat finds CUDA through torch's own _find_cuda_home().
 # It is consumed only by the legacy standalone samplers, so leave it alone unless you use those.
 cuda_home: ""

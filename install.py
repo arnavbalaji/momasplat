@@ -24,8 +24,9 @@ if sys.version_info[:2] < (3, 8):
         "      python3 install.py %s\n"
         "\n"
         "  Or activate the environment first:\n"
-        "      conda activate momasplat_gen\n"
-        "\n" % (sys.version.split()[0], " ".join(sys.argv[1:])))
+        "      conda activate %s\n"
+        "\n" % (sys.version.split()[0], " ".join(sys.argv[1:]),
+                 os.environ.get("MOMASPLAT_ENV") or "momasplat_gen"))
     raise SystemExit(1)
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
