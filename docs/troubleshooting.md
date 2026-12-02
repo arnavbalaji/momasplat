@@ -74,6 +74,17 @@ export TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9+PTX"
 `install.py` sets that default when it finds no device, and leaves it alone when there is one
 (auto-detection then builds for your card only, which is much faster).
 
+**A pip step fails with `fatal error: cusparse.h` (or `cublas.h`, `cusolverDn.h`).**
+Installed, but not on the include path — torch ships these headers inside its own `nvidia-*`
+wheels, under `site-packages/nvidia/<lib>/include`, which no compiler searches. `install.py` adds
+them to `CPATH`. To do it by hand:
+
+```bash
+export CPATH="$(python -c 'import sysconfig,os;p=os.path.join(sysconfig.get_paths()["purelib"],"nvidia");print(":".join(sorted(os.path.join(p,n,"include") for n in os.listdir(p))))'):$CPATH"
+```
+
+Prefer those over conda's `libcusparse-dev`: they are the headers your torch was built against.
+
 **`momasplat: cannot find conda`.**
 Activate the environment and run it again — that path needs no conda at all:
 

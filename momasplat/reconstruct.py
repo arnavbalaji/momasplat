@@ -371,6 +371,75 @@ def _stamp_tree(cfg: dict) -> None:
         print(f"[momasplat] could not stamp {out}: {e}")
 
 
+def _check_prep_inputs(raw: str) -> str | None:
+    """Explain why `raw` cannot be prepped, or None if it can.
+
+    Two things are needed and neither produces an error when absent:
+
+      * `demo_*.h5` -- the captures themselves. Without them prep exits 0 having done nothing.
+      * `metadata.json` -- which demo is navigation and which is manipulation.
+        `_load_demo_metadata` returns {} when it is missing or wrongly shaped, and then EVERY
+        demo silently defaults to `man`. Navigation frames are what the object stage needs for
+        scale and what the 6.3 bridge needs for shared cameras, so getting this wrong produces
+        a reconstruction that completes and is wrong.
+
+    Two metadata schemas are live and they are not interchangeable, so accept either and say
+    which was found -- the per-demo `(nav)`/`(man)` tag in prep's own output is the confirmation
+    that it took.
+    """
+    import glob as _glob
+    import json as _json
+
+    if not os.path.isdir(raw):
+        return ("\n[momasplat] NOTHING TO PREP: that raw directory does not exist.\n"
+                "    mkdir -p %s\n"
+                "  then put your captures in it as demo_0.h5, demo_1.h5, ... (symlinks are\n"
+                "  fine) together with a metadata.json saying which are navigation clips.\n"
+                "  `momasplat show --domain <this domain>` prints every path a run will read."
+                % raw)
+
+    h5 = sorted(_glob.glob(os.path.join(raw, "demo_*.h5")))
+    if not h5:
+        other = [f for f in os.listdir(raw) if f.endswith(".h5")]
+        extra = ("\n  There ARE .h5 files here, but prep matches `demo_*.h5` only: %s"
+                 % ", ".join(sorted(other)[:4]) if other else "")
+        return ("\n[momasplat] NOTHING TO PREP: no demo_*.h5 in that raw directory.%s\n"
+                "  prep would exit 0 having done nothing, which looks exactly like a finished\n"
+                "  run -- so this stops instead." % extra)
+
+    meta = os.path.join(raw, "metadata.json")
+    if not os.path.isfile(meta):
+        return ("\n[momasplat] %d demo_*.h5 found, but there is no metadata.json beside them.\n"
+                "    %s\n"
+                "  Without it every demo is treated as MANIPULATION, with no error, and the\n"
+                "  object stage then has no navigation frames for scale. Write both schemas,\n"
+                "  because two are live and different scripts read different ones:\n"
+                '    {"demos": {"demo_0": {"task_type": "nav"}, "demo_1": {"task_type": "man"}},\n'
+                '     "nav": ["demo_0"], "man": ["demo_1"]}\n'
+                "  Confirm it took by checking the (nav)/(man) tag prep prints per demo."
+                % (len(h5), meta))
+
+    try:
+        m = _json.load(open(meta))
+    except Exception as e:
+        return ("\n[momasplat] metadata.json does not parse: %s\n    %s" % (e, meta))
+
+    if not (isinstance(m, dict) and (m.get("demos") or m.get("nav") or m.get("man"))):
+        return ("\n[momasplat] metadata.json has neither live schema, so every demo would\n"
+                "  silently default to MANIPULATION. It needs `demos` (task_type per demo) or\n"
+                "  `nav`/`man` lists -- write both:\n    %s" % meta)
+
+    nav = m.get("nav") or [d for d, v in (m.get("demos") or {}).items()
+                           if isinstance(v, dict) and v.get("task_type") == "nav"]
+    print("[momasplat] %d demo_*.h5, metadata lists %d navigation demo(s)"
+          % (len(h5), len(nav)))
+    if not nav:
+        print("[momasplat] ! no navigation demos listed. The object stage needs them for\n"
+              "            scale (paper 6.2.2) and the 6.3 bridge needs them for shared\n"
+              "            cameras, so it will refuse later. Not fatal for prep itself.")
+    return None
+
+
 def _link_colmap_images(cfg: dict) -> None:
     """Point the COLMAP model at the frames it was built from.
 
@@ -673,6 +742,16 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
             print(f"[momasplat] raw  {raw}")
             print(f"[momasplat] out  {out}")
             print("[momasplat] $ " + " ".join(cmd))
+            # ★ CHECK THE INPUT BEFORE SPENDING AN HOUR ON IT. prep's own script prints
+            #   "[skip] all outputs already present" and EXITS 0 when it finds nothing to do,
+            #   so an empty raw/ is indistinguishable from a finished run -- the silent-success
+            #   failure this pipeline keeps getting caught by. This is also the very first
+            #   command a new reader runs, with a data root they have only just created.
+            problem = _check_prep_inputs(raw)
+            if problem:
+                print(problem)
+                if not dry:
+                    return 2
             if dry:
                 continue
             rc = subprocess.call(cmd, cwd=cfg["repo"], env=_env(cfg))

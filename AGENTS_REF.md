@@ -961,6 +961,31 @@ fresh resolve, which the constraint correctly blocks — and the error points at
 rather than the cause. It must be installed with `--no-build-isolation`, which reuses the
 environment's torch. `install.py` does this.
 
+## `fatal error: cusparse.h: No such file or directory`, building GroundingDINO
+
+The same shape as the `<nv/target>` failure below, found one step later in the same clean
+install, 2026-12-02. torch's own `include/ATen/cuda/CUDAContextLight.h` does
+`#include <cusparse.h>`, and that header ships in torch's `nvidia-cusparse-cu12` **wheel**, at
+
+    site-packages/nvidia/cusparse/include/cusparse.h
+
+which no compiler searches. So it was installed and unreachable, exactly like `nv/target`.
+The CUDA math-library headers (`cusparse`, `cublas`, `cusolver`, `cufft`, `curand`, `cudnn`,
+`nccl`, `nvjitlink`, ...) all sit under `site-packages/nvidia/*/include`.
+
+**Fixed by putting them on `CPATH`, not by installing conda's `libcusparse-dev`** — and the
+reason matters: the pip headers are the ones torch was *built against*, so they cannot disagree
+with it. The working environment has conda `libcusparse 12.8` beside a torch that wants 12.4;
+reproducing that would reintroduce the mixed-minor problem this file keeps recording.
+
+`CPATH` is ordered conda-`targets/` first, pip `nvidia/*` second, so an environment that already
+resolved these headers keeps resolving them the same way and only a missing one falls through to
+the wheel.
+
+★ **TWO SEPARATE CLEAN-INSTALL FAILURES WERE "A HEADER THAT IS INSTALLED BUT NOT ON THE PATH."**
+Before installing anything to fix a missing CUDA header, `find $CONDA_PREFIX -name <header>`.
+Both times the answer was already on disk.
+
 ## Checked and NOT broken, 2026-12-02 -- do not re-check these
 
 Recorded so the next clean-install attempt does not spend time on them:

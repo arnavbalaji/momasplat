@@ -346,18 +346,42 @@ def ensure_cuda_toolkit() -> str:
     os.environ["CUDA_HOME"] = root
     os.environ["PATH"] = os.path.join(root, "bin") + os.pathsep + os.environ.get("PATH", "")
 
-    # Belt and braces for the cuda-cccl layout above: conda CUDA packages put their headers
-    # under targets/<arch>/include and only SOME versions also expose them in include/. nvcc
-    # is given -I$CUDA_HOME/include by torch and nothing points at targets/, so add it to CPATH
-    # -- which both nvcc and gcc honour -- when it exists. Costs nothing when it is redundant.
+    # ★★ EVERY CUDA HEADER THESE BUILDS NEED IS ALREADY ON DISK AND NONE OF IT IS ON THE
+    #    INCLUDE PATH. Two separate layouts, two separate clean-install failures:
+    #
+    #      <nv/target>    conda's cuda-cccl puts it under targets/<arch>/include, and only
+    #                     some versions also expose it in include/, which is where nvcc looks.
+    #      <cusparse.h>   torch's own include/ATen/cuda/CUDAContextLight.h includes it, and it
+    #                     ships in torch's nvidia-cusparse-cu12 wheel under
+    #                     site-packages/nvidia/cusparse/include -- a directory no compiler
+    #                     searches. GroundingDINO died on exactly this.
+    #
+    #    Both are fixed by putting the directories on CPATH, which nvcc and gcc both honour.
+    #    The pip nvidia-* headers are PREFERABLE to conda's libcusparse-dev and friends: they
+    #    are the ones torch was built against, so they cannot disagree with it -- and this
+    #    environment's conda libcusparse is 12.8 against a torch that wants 12.4.
+    inc_dirs = []
     for arch in ("x86_64-linux", "sbsa-linux", "aarch64-linux"):
-        inc = os.path.join(root, "targets", arch, "include")
-        if os.path.isdir(inc):
-            cpath = os.environ.get("CPATH", "")
-            if inc not in cpath.split(os.pathsep):
-                os.environ["CPATH"] = inc + (os.pathsep + cpath if cpath else "")
-                print(f"  CPATH += {inc}")
+        d = os.path.join(root, "targets", arch, "include")
+        if os.path.isdir(d):
+            inc_dirs.append(d)
             break
+    try:
+        import sysconfig
+        nvidia = os.path.join(sysconfig.get_paths()["purelib"], "nvidia")
+        if os.path.isdir(nvidia):
+            inc_dirs += sorted(d for d in
+                               (os.path.join(nvidia, n, "include") for n in os.listdir(nvidia))
+                               if os.path.isdir(d))
+    except Exception:
+        pass
+    added = [d for d in inc_dirs if d not in os.environ.get("CPATH", "").split(os.pathsep)]
+    if added:
+        cpath = os.environ.get("CPATH", "")
+        os.environ["CPATH"] = os.pathsep.join(added) + (os.pathsep + cpath if cpath else "")
+        print("  CPATH += %d CUDA include dir(s): %s%s"
+              % (len(added), os.path.basename(os.path.dirname(added[0])),
+                 ", +%d more" % (len(added) - 1) if len(added) > 1 else ""))
 
     # ★ WITHOUT A VISIBLE GPU, TWO OF THE FOUR CUDA BUILDS DIE WITH A BARE IndexError.
     #   torch's _get_cuda_arch_flags() enumerates the VISIBLE devices when
