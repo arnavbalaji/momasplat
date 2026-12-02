@@ -726,9 +726,25 @@ def _scene_up(args):
     return 0
 
 
+def _check_install(args):
+    """`momasplat check` -- install.py --check, in THIS environment.
+
+    The same report install.py gives, reached without having to work out which interpreter to
+    run install.py with. That question has a wrong answer: run with an environment's python
+    but without activating it, the binaries are not on PATH.
+    """
+    return subprocess.call([sys.executable, os.path.join(_HERE, "install.py"), "--check"]
+                           + (["--il"] if args.il else []))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="momasplat")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    ck = sub.add_parser("check", help="is the install complete? (install.py --check)")
+    ck.add_argument("--il", action="store_true",
+                    help="check the policy-learning environment instead")
+    ck.set_defaults(fn=_check_install)
 
     g = sub.add_parser("generate", help="run generation for one demo")
     g.add_argument("--domain", required=True, choices=["sim", "real"])
@@ -822,6 +838,9 @@ def main(argv=None):
     w.add_argument("--variant", help="extra config layer, as for `generate`")
     w.set_defaults(fn=_show)
 
+    if not (argv if argv is not None else sys.argv[1:]):
+        p.print_help()
+        return 0
     a = p.parse_args(argv)
     return a.fn(a)
 

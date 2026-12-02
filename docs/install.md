@@ -46,12 +46,30 @@ is a pip failure on a path that exists but holds nothing.
 
 ## 2. Install the simulator
 
-Isaac Sim and OmniGibson own their own install and it changes, so follow BEHAVIOR-1K's
-instructions rather than a copy of them here. Create the environment as **Python 3.10** and let
-BEHAVIOR-1K install Isaac into it.
+Isaac Sim and OmniGibson own their own install, and BEHAVIOR-1K's own script does it. Make the
+environment yourself so it has the name the rest of this uses, then let that script fill it:
 
 ```bash
+conda create -n momasplat_gen python=3.10 -c conda-forge -y
 conda activate momasplat_gen
+
+cd third_party/BEHAVIOR-1K
+./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4
+cd ../..
+```
+
+`--bddl` is not optional — `--omnigibson` refuses without it. `--dataset` is what downloads the
+Tiago robot assets, which generation renders. The script installs `torch==2.6.0+cu124`, which is
+the pin everything below is held to. Add `--accept-conda-tos --accept-nvidia-eula
+--accept-dataset-tos` to run it unattended; see `./setup.sh --help` for the rest.
+
+!!! note "Using BEHAVIOR-1K's own environment instead"
+    `./setup.sh --new-env ...` creates one called `behavior`. That works too — set
+    `MOMASPLAT_ENV=behavior` and everything here uses it.
+
+Check it before going on:
+
+```bash
 python -c "import omnigibson, torch; print(torch.__version__, torch.cuda.is_available())"
 # expect: 2.6.0+cu124 True
 ```

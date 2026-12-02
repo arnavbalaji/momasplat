@@ -116,7 +116,9 @@ def checks(il: bool):
         ("CUDA visible", "import torch; assert torch.cuda.is_available()",
          "generation needs a GPU"),
         ("omnigibson", "import omnigibson",
-         "install BEHAVIOR-1K first -- see the Install page"),
+         "install BEHAVIOR-1K first:  cd third_party/BEHAVIOR-1K && "
+         "./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4  "
+         "(--bddl is required by --omnigibson; --dataset fetches the Tiago assets)"),
         ("gsplat", "import gsplat", "scene and object splat training"),
         ("nerfbaselines", "import nerfbaselines", "drives the scene splat"),
         ("wildgaussians", "import wildgaussians", "the scene splat method"),
@@ -473,10 +475,12 @@ def main() -> int:
     # Isaac and torch are the precondition for everything else, and installing on top of a
     # wrong torch wastes the whole run.
     if not ok("import torch; assert torch.__version__.startswith('2.6')"):
-        sys.exit("install.py: torch 2.6.0+cu124 is not installed in this environment.\n"
-                 "  Install BEHAVIOR-1K / Isaac Sim first; it owns that pin. See the Install "
-                 "page.\n  Everything below is constrained to it, so installing now would "
-                 "build against the wrong torch.")
+        sys.exit("install.py: torch 2.6.0+cu124 is not installed in this environment (%s).\n"
+                 "  BEHAVIOR-1K owns that pin and its own script installs it:\n\n"
+                 "      cd third_party/BEHAVIOR-1K\n"
+                 "      ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4\n\n"
+                 "  Everything below is constrained to that torch, so installing now would "
+                 "build against the wrong one." % sys.executable)
 
     print("\n== third-party patches ==")
     apply_upstream_patches()
@@ -493,8 +497,13 @@ def main() -> int:
     conda = find_conda()
     if conda:
         # libfaiss and libopenimageio are NOT pulled in automatically, and without them the
-        # binary does not start at all. libopenimageio is pinned to the 3.1 series, not an exact
-        # patch: 3.1.15 wants ffmpeg >= 9, which conflicts with this environment.
+        # binary does not start at all -- measured: a conda install of colmap alone left this
+        # environment with no libopenimageio and a colmap that could not load.
+        # libopenimageio is the 3.1 SERIES, not an exact patch. Measured 2026-12-02: the exact
+        # patch this was built against (3.1.14.0) is no longer on conda-forge, so an exact pin
+        # would now be unsatisfiable. `=3.1` resolves to 3.1.17.0, which pulls ffmpeg 9; a
+        # fresh solve accepts that cleanly, and an environment that already has a working 3.1
+        # is left alone.
         # -p sys.prefix, NOT a bare `conda install`: without it these land in whatever
         # environment happens to be ACTIVE, which is usually base, while the pip half above
         # went into the environment that owns this interpreter. The two halves would then be
