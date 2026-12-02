@@ -95,7 +95,8 @@ Four of the steps compile CUDA extensions — `fused-ssim`, the WildGaussians ra
 `simple_knn` and curobo — so expect a few minutes each with no output. Those are the only parts
 that build from source, and the scene splat and the IK respectively will not run without them.
 They are skipped on a re-run once they import, so fixing a later failure does not pay for them
-again; `--rebuild` forces them.
+again. Use `--rebuild` to force them — and do that if you ever change the torch version, since
+an extension compiled against a different torch keeps importing until it is rebuilt.
 
 They need a CUDA **toolkit**, not just a driver: `nvcc`. BEHAVIOR-1K's `--cuda-version` only
 chooses the torch wheel, so if there is no system CUDA `install.py` installs
