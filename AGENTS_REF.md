@@ -1021,4 +1021,16 @@ succeeded.
 
 `env/environment.yml` and `env/requirements-freeze.txt` are exports of the working environment.
 They are a **reference for resolving a version disagreement**, not a recipe — they encode one
-machine's CUDA and Isaac install. Build with `install.py`; use the exports to check a pin.
+machine's CUDA and Isaac install. Build with `install.py`; use the exports to check a pin. Both
+now say so in their own first lines, because neither name suggests it.
+
+★ **Two names in those exports belong to different packages on PyPI**, so repairing a
+`@ file:///...` line by deleting the path installs the wrong thing with no error:
+
+| the export says | PyPI gives you | what we actually use |
+|---|---|---|
+| `nvidia_curobo` | `Nvidia-curobo 0.1` | `third_party/curobo_src` |
+| `simple_knn` | `simple_kNN 2.0.1` (a KNN library) | `third_party/wild-gaussians/submodules/simple-knn` |
+
+This is the `pycolmap` trap again — a version number and an import name say nothing about which
+package you have. `install.py` builds both from the checkouts.

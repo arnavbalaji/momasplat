@@ -1,2 +1,4 @@
+# Passed to every pip install by install.py. `transformers`, `timm` and `kornia` each pull a
+# newer torch given the chance, which silently breaks Isaac Sim and gsplat.
 torch==2.6.0+cu124
 torchvision==0.21.0+cu124

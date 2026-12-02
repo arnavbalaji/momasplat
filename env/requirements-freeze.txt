@@ -1,3 +1,19 @@
+# A RECORD OF THE ENVIRONMENT THAT WORKS, NOT AN INSTALL RECIPE.
+# `pip install -r` on this file FAILS. Use `python install.py` (see docs/install.md).
+#
+# It is a `pip freeze` of momasplat_gen, so three kinds of line cannot be resolved anywhere:
+#   - `@ file:///...` paths into this machine's /tmp and home (isaacsim's 25 wheels, av, numpy)
+#   - packages built from source here and not published: diff-gaussian-rasterization, fused-ssim
+#   - `isaacsim`, which needs NVIDIA's own index. BEHAVIOR-1K's setup.sh installs it.
+#
+# ★ AND TWO OF THESE NAMES BELONG TO DIFFERENT PACKAGES ON PyPI. `pip install nvidia-curobo`
+#   gets `Nvidia-curobo 0.1` and `pip install simple-knn` gets `simple_kNN 2.0.1`; neither is
+#   what this pipeline uses. "Fixing" a line here by dropping its path installs the wrong
+#   thing silently. The real sources are third_party/curobo_src and
+#   third_party/wild-gaussians/submodules/simple-knn, and install.py builds both.
+#
+# Useful for answering "what version did they run?". Nothing else.
+
 absl-py==2.4.0
 addict==2.4.0
 aenum==3.1.17
