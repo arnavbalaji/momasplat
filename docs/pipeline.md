@@ -70,6 +70,22 @@ export MOMASPLAT_ROOT=/path/to/your/data    # where captures and runs live
 That is the only machine-specific value. `momasplat show` prints everything after layering, which
 is the quickest way to see what a run will actually read.
 
+### Environment variables
+
+Everything here has a working default; these are the overrides.
+
+| variable | default | what it does |
+|---|---|---|
+| `MOMASPLAT_ROOT` | the config's `root:` | where captures and runs live |
+| `MOMASPLAT_ENV` | `momasplat_gen` | the conda environment every stage runs in |
+| `MOMASPLAT_CONDA` | searched for | the conda binary, if it is somewhere unusual |
+| `MOMASPLAT_NUM_THREADS` | 8 | thread cap for CPU stages; `-1` lifts it |
+| `COLMAP_NUM_THREADS` | 16 | COLMAP's own cap. Wall-clock only, never the result |
+| `MOMASPLAT_ALLOW_INPLACE` | unset | rebuild a tree that already holds a reconstruction |
+| `MOMASPLAT_WANDB` | unset | log to wandb; off by default so no account is needed |
+| `MOMASPLAT_STRICT_GAUGE` | unset | make the stale-gauge warning refuse instead of warn |
+| `MOMASPLAT_OBS_MAX` | 35 | `object-poses`: drop rotations facing a bearing no camera saw |
+
 ## What each stage produces
 
 | stage | writes | the number to check |
