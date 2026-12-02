@@ -29,8 +29,13 @@ CONSTRAINTS = os.path.join(HERE, "env", "constraints.txt")
 PIP = [sys.executable, "-m", "pip", "install", "-c", CONSTRAINTS]
 
 
+DRY = False
+
+
 def run(cmd, **kw):
     print("  $", " ".join(cmd) if isinstance(cmd, list) else cmd, flush=True)
+    if DRY:
+        return subprocess.CompletedProcess(cmd, 0)
     return subprocess.run(cmd, shell=isinstance(cmd, str), **kw)
 
 
@@ -50,6 +55,22 @@ def quiet(cmd) -> bool:
 
 def have(binary: str) -> bool:
     return shutil.which(binary) is not None
+
+
+def find_conda() -> str | None:
+    """Same order as bin/momasplat and momasplat/config.py, so all three agree.
+
+    Looking only on PATH is not enough: an environment activated by a wrapper often has the
+    env's bin on PATH but not conda's own, and then COLMAP is silently skipped.
+    """
+    for c in (os.environ.get("CONDA_EXE"), shutil.which("conda"),
+              os.path.join(sys.prefix, "..", "..", "bin", "conda"),
+              os.path.expanduser("~/miniconda3/bin/conda"),
+              os.path.expanduser("~/miniforge3/bin/conda"),
+              os.path.expanduser("~/anaconda3/bin/conda")):
+        if c and os.path.exists(c):
+            return os.path.realpath(c)
+    return None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -156,6 +177,8 @@ def apply_upstream_patches() -> None:
             print(f"  {name}: already patched")
             continue
         r = run(["git", "apply", patch], cwd=repo)
+        if DRY:
+            continue
         if r.returncode == 0:
             print(f"  {name}: patch applied")
         else:
@@ -200,8 +223,9 @@ def fetch_checkpoints(skip: bool) -> None:
     if os.path.isdir(link_dir) and os.path.isfile(src):
         dst = os.path.join(link_dir, "sam2.1_hiera_large.pt")
         if not os.path.exists(dst):
-            os.symlink(src, dst)
-            print(f"  linked {dst} -> {src}")
+            print(f"  link {dst} -> {src}")
+            if not DRY:
+                os.symlink(src, dst)
 
 
 def report(il: bool) -> int:
@@ -268,11 +292,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="report what is missing and stop")
+    ap.add_argument("--dry-run", action="store_true", dest="dry_run",
+                    help="print every command without running any of them")
     ap.add_argument("--no-checkpoints", action="store_true", dest="no_checkpoints",
                     help="do not download the SAM-2 / GroundingDINO weights (~2.5 GB)")
     ap.add_argument("--il", action="store_true",
                     help="the policy-learning environment (momasplat_il) instead")
     a = ap.parse_args()
+    global DRY
+    DRY = a.dry_run
+    if DRY:
+        print("\n-- dry run: nothing below is executed --")
 
     if a.check:
         return report(a.il)
@@ -283,7 +313,10 @@ def main() -> int:
             sys.exit("install.py: third_party/imitation is empty.\n"
                      "      git submodule update --init third_party/imitation")
         print("\n== policy learning ==")
-        run(PIP[:2] + ["install", "-e", os.path.join(HERE, "third_party", "imitation")])
+        # PIP[:3] is [python, -m, pip] WITHOUT the -c constraints file: the policy-learning
+        # environment pins torch 2.7.0, while the generation constraint holds 2.6.0+cu124 for
+        # Isaac. Applying the generation constraint here would fight the training repo's pin.
+        run(PIP[:3] + ["install", "-e", os.path.join(HERE, "third_party", "imitation")])
         print("\nNote: install the PATCHED third_party/imitation, never the GitHub URL -- "
               "pip freeze emits the upstream URL, and following it discards four modified "
               "files, one of which stops the trainer after its second optimisation step.\n")
@@ -314,15 +347,21 @@ def main() -> int:
     run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "fused-ssim")])
 
     print("\n== COLMAP ==")
-    if have("conda"):
+    conda = find_conda()
+    if conda:
         # libfaiss and libopenimageio are NOT pulled in automatically, and without them the
         # binary does not start at all. libopenimageio is pinned to the 3.1 series, not an exact
         # patch: 3.1.15 wants ffmpeg >= 9, which conflicts with this environment.
-        run(["conda", "install", "-y", "-c", "conda-forge",
+        # -p sys.prefix, NOT a bare `conda install`: without it these land in whatever
+        # environment happens to be ACTIVE, which is usually base, while the pip half above
+        # went into the environment that owns this interpreter. The two halves would then be
+        # in different environments and COLMAP would not be importable where it is needed.
+        run([conda, "install", "-y", "-p", sys.prefix, "-c", "conda-forge",
              "colmap=4.0.4=cpu_h19de2b4_2", "libfaiss=1.10.0", "libopenimageio=3.1"])
     else:
-        print("  conda not found -- install the COLMAP binary yourself (it is needed as a "
-              "binary AND as pycolmap, in the same environment)")
+        print("  ! conda not found. Install the COLMAP binary yourself -- it is needed as a\n"
+              "    binary AND as pycolmap, in the SAME environment, and the binary will not\n"
+              "    start without libfaiss and libopenimageio.")
     run(PIP + ["pycolmap==3.10.0"])
     vendor_pycolmap_scene()
 
@@ -347,8 +386,10 @@ def main() -> int:
         print("  ffmpeg will not start. The usual cause on an older system is libsystemd0 261, "
               "which needs GLIBC 2.32+; ffmpeg links it through pulseaudio. Downgrading is "
               "targeted and safe -- it is a leaf library:")
-        if have("conda"):
-            run(["conda", "install", "-y", "-c", "conda-forge", "libsystemd0=257.13"])
+        c2 = find_conda()
+        if c2:
+            run([c2, "install", "-y", "-p", sys.prefix, "-c", "conda-forge",
+                 "libsystemd0=257.13"])
 
     print("\n== model checkpoints ==")
     fetch_checkpoints(a.no_checkpoints)

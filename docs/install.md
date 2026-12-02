@@ -59,6 +59,7 @@ python -c "import omnigibson, torch; print(torch.__version__, torch.cuda.is_avai
 ## 3. Install MoMaSplat
 
 ```bash
+python install.py --dry-run    # see every command first, run nothing
 python install.py
 ```
 
@@ -104,6 +105,10 @@ conda env create -f env/environment-il.yml      # creates momasplat_il
 conda activate momasplat_il
 python install.py --il
 ```
+
+!!! note "Why two environments"
+    The training repository pins `torch==2.7.0`; generation is held at `2.6.0+cu124` by Isaac
+    Sim. `--il` therefore installs without the generation constraint file.
 
 See [Policy learning](policy-learning.md).
 
