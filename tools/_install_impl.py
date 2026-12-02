@@ -162,6 +162,11 @@ NEEDED = ["pipeline-momasplat", "3dmoma-action-generation", "epic-fields-code", 
 # Only the policy-learning environment needs this one, so it is not in the gate above.
 NEEDED_IL = ["imitation"]
 
+# The pure-python pycolmap that provides SceneManager. A git URL, pinned: it is not on PyPI
+# under any version, and every `pycolmap` release that IS on PyPI is the compiled binding.
+PYCOLMAP_SCENE_SRC = ("pycolmap @ git+https://github.com/rmbrualla/pycolmap"
+                      "@cc7ea4b7301720ac29287dbe450952511b32125e")
+
 
 # The segmentation stages open these by NAME, from these directories -- grounded_sam2 runs with
 # third_party/Grounded-SAM-2 as its working directory and resolves `checkpoints/...` and
@@ -363,6 +368,15 @@ def vendor_pycolmap_scene() -> None:
     Both packages claim the import name `pycolmap` and this pipeline needs both: the compiled
     bindings for Reconstruction/Image/Camera, and the pure-python one for SceneManager. The two
     SceneManager call sites try `pycolmap` first and fall back to `pycolmap_scene`.
+
+    ★ It comes from a GIT URL, not from PyPI, and this step used to ask pip for
+      `pycolmap==0.0.1`. That version is NOT on PyPI -- the index starts at 0.4.0 and every
+      release there is the compiled COLMAP binding. So the step could only ever have failed,
+      and a fresh install would have had no SceneManager at all: object splat training and
+      centroid computation both import it. It was invisible here because this environment
+      already had the package, so the function returned early every time.
+      Identified from the installed distribution's own direct_url.json, and the git checkout
+      is byte-identical to the copy this environment has been running.
     """
     if ok("import pycolmap_scene; assert hasattr(pycolmap_scene, 'SceneManager')"):
         print("  pycolmap_scene already present")
@@ -373,15 +387,19 @@ def vendor_pycolmap_scene() -> None:
     target = os.path.join(sysconfig.get_paths()["purelib"], "pycolmap_scene")
     with tempfile.TemporaryDirectory() as tmp:
         r = run([sys.executable, "-m", "pip", "install", "--no-deps", "--target", tmp,
-                 "pycolmap==0.0.1"], must=False)
+                 PYCOLMAP_SCENE_SRC], must=False)
         src = os.path.join(tmp, "pycolmap")
         if DRY:
             print(f"  would vendor -> {target}")
             return
         if r.returncode != 0 or not os.path.isdir(src):
-            sys.exit("install.py: could not fetch the pure-python pycolmap (0.0.1).\n"
-                     "  It provides SceneManager, which gsplat's COLMAP loader needs.\n"
-                     "  Install it by hand into site-packages as `pycolmap_scene/`.")
+            sys.exit("install.py: could not fetch the pure-python pycolmap.\n"
+                     "  It provides SceneManager, which gsplat's COLMAP loader needs, and it "
+                     "is not on PyPI:\n"
+                     f"      {PYCOLMAP_SCENE_SRC}\n"
+                     "  If that is unreachable, clone it and copy its `pycolmap/` directory "
+                     "into\n"
+                     f"  {os.path.dirname(target)} as `pycolmap_scene/`.")
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(src, target)
     print(f"  vendored -> {target}")

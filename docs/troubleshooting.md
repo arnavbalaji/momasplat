@@ -11,6 +11,26 @@ somewhere unrelated, so the symptom you see is often not where the problem is.
 
 ## Installing
 
+**`momasplat: cannot find conda`.**
+Activate the environment and run it again — that path needs no conda at all:
+
+```bash
+conda activate momasplat_gen
+bin/momasplat demos --domain sim
+```
+
+Otherwise point the wrapper at the binary: `export MOMASPLAT_CONDA=/path/to/bin/conda`. A bare
+`conda` on your PATH is often a shell *function*, which a script cannot see.
+
+**A stage dies on `No module named ...` or `No vendored gsplat checkout found`.**
+`third_party/` is not populated. A plain `git clone` does not fetch submodules:
+
+```bash
+git submodule update --init --recursive
+```
+
+`python install.py --check` reports this as one line rather than as a missing package.
+
 **The scene stage says `Missing sparse/cameras.bin`.**
 Read `scene_colmap/sparse.log` first — the real error is usually that the COLMAP binary could not
 start, which it reports only there. It needs `libfaiss` and `libopenimageio`, and neither is

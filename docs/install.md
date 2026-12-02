@@ -72,6 +72,9 @@ it.
 Every `pip install` is constrained to `torch==2.6.0+cu124`: `transformers`, `timm` and `kornia`
 will each happily pull a newer torch, which silently breaks Isaac and gsplat.
 
+It stops at the first step that fails, because that step's own error is the one worth reading.
+Run it again after fixing it; what already succeeded is skipped or cheap to repeat.
+
 !!! tip "If `python` is Python 2 on your machine"
     It still is on many. `install.py` will say so and tell you to use `python3 install.py`
     rather than failing with a syntax error.
@@ -83,7 +86,9 @@ python install.py --check
 ```
 
 It reports every component the pipeline imports and, for anything missing, what that component
-is needed for. A clean run prints *"Everything the pipeline imports is present."*
+is needed for. The last check imports the pipeline's own entry points, which is the one that
+catches a repo that is present but not where a stage looks for it. A clean run prints
+*"Everything the pipeline imports is present."*
 
 Then run one small thing end to end before trusting a batch — a few demos through `prep` and
 `segment`, and **look at the masks**.
@@ -97,6 +102,10 @@ eleven YAML files:
 ```bash
 export MOMASPLAT_ROOT=/path/to/your/data
 ```
+
+`bin/momasplat` runs every command inside the environment for you. It finds conda in the usual
+places; if yours is somewhere else, either `conda activate momasplat_gen` first or set
+`MOMASPLAT_CONDA=/path/to/bin/conda`.
 
 Leave it unset and the config's own `root:` is used. Point it at a directory that does not exist
 and every command stops immediately and says so.
