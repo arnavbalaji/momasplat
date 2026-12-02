@@ -1018,6 +1018,20 @@ constraint file, pip's "Requirement already satisfied", and a clean install exit
 **VERIFY THE FLAG TOOK, NOT THAT YOU SET IT.** Here that means
 `python -c "import numpy; print(numpy.__version__)"`, not reading the constraints file.
 
+### The numpy pin does NOT have to precede the CUDA builds -- measured, so nobody reorders it
+
+The obvious worry about holding numpy in the COLMAP step is that that step runs *after* the five
+CUDA extensions are compiled, so they would be built against one numpy and imported beside
+another. It does not matter here, and it was checked rather than argued:
+
+- none of `fused-ssim`, `diff-gaussian-rasterization`, `simple-knn`, `curobo` or
+  `grounding_dino` includes `numpy/arrayobject.h` anywhere in its sources -- they are pure
+  torch/pybind11 extensions, so the numpy C ABI does not bind them;
+- all five import cleanly across the downgrade.
+
+⇒ Do not restructure the installer to move the numpy pin earlier. If an extension that *does*
+use numpy headers is ever added, that changes.
+
 ## Two more core packages nothing installed: `wandb`, and `h5py` before it
 
 `check` reported `pipeline imports` MISSING with `No module named 'h5py'`; once h5py was added it
