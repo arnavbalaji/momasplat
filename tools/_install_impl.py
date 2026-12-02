@@ -429,6 +429,32 @@ def main() -> int:
         if not (os.path.isdir(d) and os.listdir(d)):
             sys.exit("install.py: third_party/imitation is empty.\n"
                      "      git submodule update --init third_party/imitation")
+        # ★ WHICH ENVIRONMENT IS THIS? --il installs into the interpreter it is run with, and
+        #   the two environments exist precisely because their torch pins conflict. Run with
+        #   the generation interpreter it used to quietly add the trainer to the environment
+        #   Isaac lives in, and the only hint was a later report line.
+        if ok("import omnigibson"):
+            sys.exit(
+                "install.py --il: this is the GENERATION environment (omnigibson is here).\n"
+                "  The policy-learning environment is separate because the training repo pins\n"
+                "  torch 2.7.0 and Isaac holds generation at 2.6.0+cu124.\n\n"
+                "      conda env create -f env/environment-il.yml\n"
+                "      conda activate momasplat_il\n"
+                "      python install.py --il\n")
+        if not ok("import torch"):
+            msg = ("install.py --il: no torch in this interpreter (%s), so this is not the\n"
+                   "  policy-learning environment.\n" % sys.executable)
+            spec = os.path.join(HERE, "env", "environment-il.yml")
+            conda = find_conda()
+            if conda and not DRY:
+                print(msg + "\n  Creating it for you from env/environment-il.yml:\n")
+                run([conda, "env", "create", "-f", spec], must=False)
+                sys.exit("\n  Now activate it and run this again:\n"
+                         "      conda activate momasplat_il\n"
+                         "      python install.py --il\n")
+            sys.exit(msg + "\n      conda env create -f %s\n"
+                           "      conda activate momasplat_il\n"
+                           "      python install.py --il\n" % spec)
         print("\n== policy learning ==")
         # PIP[:3] is [python, -m, pip] WITHOUT the -c constraints file: the policy-learning
         # environment pins torch 2.7.0, while the generation constraint holds 2.6.0+cu124 for
