@@ -13,7 +13,30 @@ The scene and the manipulated object are reconstructed as 3D Gaussian splats, th
 re-rendered by inverse kinematics from the new base pose, and the three layers are composited
 into a new demonstration. Simulated and real captures run the same stages with the same commands.
 
-**[Getting started →](https://arnavbalaji.github.io/momasplat/install/)**
+## Install
+
+```bash
+git clone --recurse-submodules https://github.com/arnavbalaji/momasplat.git
+cd momasplat
+export PATH="$PWD/bin:$PATH"
+```
+
+`--recurse-submodules` is not optional — the pipeline code is twelve submodules under
+`third_party/`, and a plain clone leaves them empty. Then install Isaac Sim through
+BEHAVIOR-1K's own script and the rest with `install.py`:
+
+```bash
+conda create -n momasplat_gen python=3.10 -c conda-forge -y && conda activate momasplat_gen
+(cd third_party/BEHAVIOR-1K && ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4)
+
+python install.py --dry-run      # every command, run none of them
+python install.py
+momasplat check                  # what is missing, and what for
+```
+
+**[Full instructions →](https://arnavbalaji.github.io/momasplat/install/)** ·
+[Quickstart](https://arnavbalaji.github.io/momasplat/quickstart/) ·
+[Troubleshooting](https://arnavbalaji.github.io/momasplat/troubleshooting/)
 
 ## Citation
 
