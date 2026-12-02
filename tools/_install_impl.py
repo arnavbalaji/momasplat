@@ -654,15 +654,32 @@ def main() -> int:
                "@2f23ca2ea9638cecad7f7220795210fc6b8353c3"])
 
     print("\n== video ==")
+    # ★ THIS STEP USED TO ONLY *REPAIR* ffmpeg AND NEVER INSTALL IT. A fresh environment has
+    #   none -- it is a conda package, nothing here pip-installs it -- so `have()` returned None,
+    #   the libsystemd0 advice below was printed as the diagnosis (wrong: nothing was broken,
+    #   it was absent) and the install ended with no ffmpeg. prep writes merged.mp4 with it and
+    #   the scene stage REQUIRES that file, so the failure landed hours downstream.
+    #   The two cases are different and now treated differently: absent -> install;
+    #   present but will not start -> the GLIBC/libsystemd0 repair.
+    c2 = find_conda()
     _ff = have("ffmpeg")
-    if not (_ff and quiet([_ff, "-version"])):
-        print("  ffmpeg will not start. The usual cause on an older system is libsystemd0 261, "
-              "which needs GLIBC 2.32+; ffmpeg links it through pulseaudio. Downgrading is "
-              "targeted and safe -- it is a leaf library:")
-        c2 = find_conda()
+    if not _ff:
+        print("  no ffmpeg in this environment -- prep writes merged.mp4 with it and the scene "
+              "stage requires that file")
+        if c2:
+            run([c2, "install", "-y", "-p", sys.prefix, "-c", "conda-forge", "ffmpeg"],
+                must=False)
+            _ff = have("ffmpeg")
+    if _ff and not quiet([_ff, "-version"]):
+        print("  ffmpeg is installed but will not start. The usual cause on an older system is "
+              "libsystemd0 261, which needs GLIBC 2.32+; ffmpeg links it through pulseaudio. "
+              "Downgrading is targeted and safe -- it is a leaf library:")
         if c2:
             run([c2, "install", "-y", "-p", sys.prefix, "-c", "conda-forge",
                  "libsystemd0=257.13"], must=False)
+    if not _ff:
+        print("  ! still no ffmpeg. Install it by hand: "
+              "conda install -c conda-forge ffmpeg")
 
     print("\n== model checkpoints ==")
     fetch_checkpoints(a.no_checkpoints)

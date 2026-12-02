@@ -75,8 +75,16 @@ survivable — but the import guard has to catch `Exception`, not `ImportError`,
 `dlopen` raises `OSError`.
 
 **`merged.mp4` is missing, hours after prep "succeeded".**
-A broken ffmpeg makes prep print an error and still exit 0. Check `ffmpeg -version` starts at
-all; if it prints a GLIBC error, `conda install -c conda-forge "libsystemd0=257.13"`.
+A missing or broken ffmpeg makes prep print an error and still exit 0, and the scene stage then
+requires the file that was never written. Two different cases:
+
+```bash
+ffmpeg -version                                        # absent?
+conda install -c conda-forge ffmpeg
+conda install -c conda-forge "libsystemd0=257.13"      # starts, but prints a GLIBC error
+```
+
+`install.py` does both.
 
 ## Running
 
