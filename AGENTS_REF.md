@@ -961,6 +961,22 @@ fresh resolve, which the constraint correctly blocks — and the error points at
 rather than the cause. It must be installed with `--no-build-isolation`, which reuses the
 environment's torch. `install.py` does this.
 
+## Checked and NOT broken, 2026-12-02 -- do not re-check these
+
+Recorded so the next clean-install attempt does not spend time on them:
+
+- **The checkpoint URLs are live.** `sam2.1_hiera_large.pt` from
+  `dl.fbaipublicfiles.com/segment_anything_2/092824` and both GroundingDINO `.pth` files from
+  the `IDEA-Research/GroundingDINO` releases all answer HTTP 206 to a one-byte range request, so
+  the servers honour range and the downloads work. Verified with `curl -r 0-0`, which costs
+  nothing -- `install.py --no-checkpoints` means a dead URL would otherwise go unnoticed for
+  weeks.
+- **The COLMAP conda solve is satisfiable** in a clean environment, including with
+  `cuda-cudart=12.4` held (see below).
+- **`sam2-momasplat` installs correctly `--no-build-isolation`**, and doing so repoints the
+  environment at the release's own submodule instead of a sibling directory outside it. The two
+  trees are byte-identical, so this changes nothing but is the right source.
+
 ## A CUDA extension builds against the WRONG torch, and the error blames your CUDA
 
 Found 2026-12-02 by building the environment the docs prescribe, in a clean env pinned to
