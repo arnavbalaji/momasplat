@@ -840,8 +840,12 @@ def main() -> int:
     #   asks for an unpinned "torch>=2.5.1" at build time and pip's -c does not reach a build
     #   environment, so it would download a second, NEWER torch (2.5 GB) just to read metadata
     #   -- and compile its CUDA extensions against it if they are ever enabled.
-    run(PIP + ["--no-build-isolation", "--no-deps", "-e",
-               os.path.join(HERE, "third_party", "sam2-momasplat")])
+    #   And it compiles CUDA too -- sam2._C, via ninja -- which is not obvious from the name,
+    #   so it skips on the same terms as the rest. Tested on sam2._C rather than sam2, because
+    #   sam2 imports (with a warning) even when its extension did not build.
+    if not built("sam2._C", "sam2"):
+        run(PIP + ["--no-build-isolation", "--no-deps", "-e",
+                   os.path.join(HERE, "third_party", "sam2-momasplat")])
     # --no-build-isolation is required, not a preference: GroundingDINO's setup.py shells out to
     # `pip install torch`, which under isolation is a fresh resolve that the constraint blocks,
     # and the error then points at the constraint rather than the cause.
