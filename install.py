@@ -109,8 +109,10 @@ def checks(il: bool):
 # package rather than a missing checkout.
 # ---------------------------------------------------------------------------------------------
 NEEDED = ["pipeline-momasplat", "3dmoma-action-generation", "epic-fields-code", "Fastvggt",
-          "object-gsplat", "sam2-momasplat", "BEHAVIOR-1K", "Grounded-SAM-2", "curobo_src",
-          "fused-ssim"]
+          "object-gsplat", "sam2-momasplat", "wild-gaussians", "BEHAVIOR-1K", "Grounded-SAM-2",
+          "curobo_src", "fused-ssim"]
+# Only the policy-learning environment needs this one, so it is not in the gate above.
+NEEDED_IL = ["imitation"]
 
 
 def check_submodules() -> list:
@@ -276,6 +278,10 @@ def main() -> int:
         return report(a.il)
 
     if a.il:
+        d = os.path.join(HERE, "third_party", "imitation")
+        if not (os.path.isdir(d) and os.listdir(d)):
+            sys.exit("install.py: third_party/imitation is empty.\n"
+                     "      git submodule update --init third_party/imitation")
         print("\n== policy learning ==")
         run(PIP[:2] + ["install", "-e", os.path.join(HERE, "third_party", "imitation")])
         print("\nNote: install the PATCHED third_party/imitation, never the GitHub URL -- "
@@ -302,13 +308,9 @@ def main() -> int:
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
     # --no-deps: these two are used from our patched checkouts, and their own pins would move torch.
-    wg = os.path.join(HERE, "third_party", "wild-gaussians")
-    if os.path.isdir(wg) and os.listdir(wg):
-        run(PIP + ["--no-deps", "-e", wg])
-    else:
-        print("  ! third_party/wild-gaussians is not present. Its CUDA submodules need our "
-              "added\n    #include <cstdint> / <float.h>, without which the rasteriser does "
-              "not compile.\n    See patches/wild-gaussians.patch.")
+    # Its CUDA submodules need our added #include <cstdint> / <float.h>; without them the
+    # rasteriser does not compile against a current toolchain. Those are in the pinned commit.
+    run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "wild-gaussians")])
     run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "fused-ssim")])
 
     print("\n== COLMAP ==")
