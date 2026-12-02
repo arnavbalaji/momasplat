@@ -109,7 +109,7 @@ git submodule add https://github.com/SateeshKumar21/Fastvggt.git                
 git submodule add https://github.com/SateeshKumar21/object-gsplat.git               third_party/object-gsplat
 git submodule add https://github.com/SateeshKumar21/sam2-momasplat.git              third_party/sam2-momasplat
 git submodule add https://github.com/SateeshKumar21/imitation.git                   third_party/imitation   # policy learning only
-git submodule add https://github.com/Hraelzyr/vggt-object-reconstruction.git        third_party/vggt-object-reconstruction
+# git submodule add https://github.com/Hraelzyr/vggt-object-reconstruction.git      third_party/vggt-object-reconstruction   # DROPPED -- unreferenced; see the banner above
 git submodule add https://github.com/IDEA-Research/Grounded-SAM-2.git               third_party/Grounded-SAM-2
 git submodule add https://github.com/StanfordVL/BEHAVIOR-1K.git                     third_party/BEHAVIOR-1K
 git submodule add https://github.com/StanfordVL/curobo.git                          third_party/curobo_src
