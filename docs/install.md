@@ -14,7 +14,7 @@
 
     **You do not have to stop if it will not install.** Isaac is needed by exactly one step — the
     inverse kinematics inside generation. Every reconstruction stage runs without it, which is
-    the slow, GPU-hungry half. [Running on a second machine](second-machine.md) has that
+    the slow, GPU-hungry half. [`notes/second-machine.md`](https://github.com/arnavbalaji/momasplat/blob/main/notes/second-machine.md) has that
     environment recipe and a table of what runs where.
 
 ## 1. Clone the repository

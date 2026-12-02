@@ -14,8 +14,7 @@ interaction, not just a static background.
 
 - [Install](install.md) — the two conda environments, step by step
 - [Quickstart](quickstart.md) — reconstruct a capture and generate your first demonstration
-- [Pipeline](pipeline.md) — every stage, what it reads and writes, and every configuration key
-- [Reproducing a capture](reproduce.md) — raw recordings to generated demos on **your own data**, with the number to check at each stage
+- [Pipeline](pipeline.md) — every command, and what each stage writes
 - [Policy learning](policy-learning.md) — training on the generated demonstrations
 - [Troubleshooting](troubleshooting.md) — the failures that actually happen, and what to do about them
 
