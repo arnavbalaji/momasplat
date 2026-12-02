@@ -832,8 +832,11 @@ def main() -> int:
     # --no-build-isolation is required, not a preference: GroundingDINO's setup.py shells out to
     # `pip install torch`, which under isolation is a fresh resolve that the constraint blocks,
     # and the error then points at the constraint rather than the cause.
-    run([sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-deps", "-e",
-         os.path.join(HERE, "third_party", "Grounded-SAM-2", "grounding_dino")])
+    #   It is also a CUDA extension -- groundingdino._C -- and the slowest single step here
+    #   once the four above are skipped, so skip it on the same terms.
+    if not built("groundingdino._C", "groundingdino"):
+        run([sys.executable, "-m", "pip", "install", "--no-build-isolation", "--no-deps", "-e",
+             os.path.join(HERE, "third_party", "Grounded-SAM-2", "grounding_dino")])
 
     print("\n== object reconstruction ==")
     run(PIP + ["kornia==0.8.2", "kornia_rs==0.1.14", "pyceres==2.6"])
