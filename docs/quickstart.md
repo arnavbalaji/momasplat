@@ -9,8 +9,15 @@ conda activate momasplat_gen
 export PATH="$PWD/bin:$PATH"       # once, from the repository root
 
 momasplat check                    # is anything missing, and what for
-momasplat demos --domain sim       # which demos can be generated
+export MOMASPLAT_ROOT=/path/to/your/data
 ```
+
+`MOMASPLAT_ROOT` is where captures and run outputs live. Every config inherits it.
+
+!!! note "`momasplat demos` comes later"
+    It lists the demos that have an object trajectory, so it needs a finished reconstruction —
+    the shipped configs name ours, not yours. Run it after step 3; it will tell you so if you
+    run it before.
 
 ## 2. Reconstruct the capture
 

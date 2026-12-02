@@ -454,7 +454,23 @@ def _demos(args):
         fi = set(int(x) for x in np.load(posefile)["frame_indices"])
         rng = json.load(open(cfg["start_stop_json"]))
     except FileNotFoundError as e:
-        print(f"cannot read inputs: {e}"); return 1
+        # This is the FIRST command the quickstart tells a reader to run, and against a data
+        # root that does not hold OUR reconstruction it could only ever fail -- with a bare
+        # `[Errno 2]` on an .npz path, which is the "surfaces three layers from the cause"
+        # shape this project keeps hitting. Name the artefact, say which stage makes it.
+        _miss = getattr(e, "filename", None) or str(e)
+        print(f"\nmomasplat: {args.domain}{' --variant ' + _v if _v else ''} names an artefact "
+              f"that is not there:\n    {_miss}\n")
+        print("  The shipped configs name OUR reconstruction, which is not in your data root.\n"
+              "  Nothing is wrong with the install -- there is simply nothing to list yet.\n")
+        print("  Two inputs are needed, and both are products of a reconstruction:\n"
+              f"      object_poses     {posefile}\n"
+              f"      start_stop_json  {cfg['start_stop_json']}\n")
+        print("  So either point MOMASPLAT_ROOT at a root that holds them, or build them:\n"
+              "      momasplat reconstruct --domain <your recon config> --step all\n"
+              "      momasplat object-poses --domain <domain> --demo <demo>\n"
+              "  docs/quickstart.md walks the whole way through.\n")
+        return 1
     rows = []
     for d, r in rng.items():
         a, b = int(r[0]), int(r[1])
