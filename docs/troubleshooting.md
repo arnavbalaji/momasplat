@@ -5,7 +5,7 @@ somewhere unrelated, so the symptom you see is often not where the problem is.
 
 !!! tip "Start here"
     ```bash
-    python install.py --check
+    momasplat check            # or: python install.py --check
     ```
     It reports every component the pipeline imports and, for anything missing, what it is for.
 

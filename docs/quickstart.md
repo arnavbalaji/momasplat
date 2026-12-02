@@ -6,8 +6,10 @@ From raw recordings to a generated demonstration. Assumes [Install](install.md) 
 
 ```bash
 conda activate momasplat_gen
-python install.py --check
-momasplat demos --domain sim        # which demos can be generated
+export PATH="$PWD/bin:$PATH"       # once, from the repository root
+
+momasplat check                    # is anything missing, and what for
+momasplat demos --domain sim       # which demos can be generated
 ```
 
 ## 2. Reconstruct the capture

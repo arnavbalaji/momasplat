@@ -19,21 +19,13 @@
 
 ## 1. Clone the repository
 
-=== "Linux / macOS"
+```bash
+git clone --recurse-submodules https://github.com/arnavbalaji/momasplat.git
+cd momasplat
+export PATH="$PWD/bin:$PATH"        # so `momasplat ...` works from anywhere
+```
 
-    ```bash
-    git clone --recurse-submodules https://github.com/arnavbalaji/momasplat.git
-    cd momasplat
-    ```
-
-=== "Windows (PowerShell)"
-
-    ```powershell
-    git clone --recurse-submodules https://github.com/arnavbalaji/momasplat.git
-    cd momasplat
-    ```
-
-`--recurse-submodules` matters: the pipeline code lives in `third_party/` as ten submodules,
+`--recurse-submodules` matters: the pipeline code lives in `third_party/` as twelve submodules,
 pinned at the commits this was run with. A plain clone leaves them empty and nothing works. If
 you already cloned without it:
 
@@ -93,6 +85,10 @@ will each happily pull a newer torch, which silently breaks Isaac and gsplat.
 It stops at the first step that fails, because that step's own error is the one worth reading.
 Run it again after fixing it; what already succeeded is skipped or cheap to repeat.
 
+Three of the steps compile CUDA extensions — the WildGaussians rasteriser, `simple_knn` and
+curobo — so expect a few minutes each with no output. Those are the only parts that build from
+source, and the scene splat and the IK respectively will not run without them.
+
 !!! tip "If `python` is Python 2 on your machine"
     It still is on many. `install.py` will say so and tell you to use `python3 install.py`
     rather than failing with a syntax error.
@@ -100,7 +96,7 @@ Run it again after fixing it; what already succeeded is skipped or cheap to repe
 ## 4. Check the install
 
 ```bash
-python install.py --check
+momasplat check                # or: python install.py --check
 ```
 
 It reports every component the pipeline imports and, for anything missing, what that component
