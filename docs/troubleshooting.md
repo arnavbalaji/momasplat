@@ -34,6 +34,34 @@ conda install -p "$CONDA_PREFIX" -c nvidia cuda-nvcc=12.4 cuda-cudart-dev=12.4 -
 12.4 to match the `torch==2.6.0+cu124` pin. `install.py --check` reports it as
 *CUDA toolkit (nvcc)*.
 
+**A pip step fails with `The detected CUDA version (12.4) mismatches the version that was used
+to compile PyTorch (13.0)`.**
+The 13.0 is not your environment's torch. Four of these packages ask for an unpinned `torch` at
+*build* time, and pip's constraint file does not reach inside the throwaway environment it builds
+them in — so pip downloads whatever PyPI calls newest and compiles against that. They have to be
+built against the torch that is already installed, which is the whole point of a torch extension:
+
+```bash
+pip install --no-build-isolation --no-deps -e third_party/fused-ssim
+```
+
+`install.py` does this for all of them. Check your own torch with
+`python -c "import torch; print(torch.__version__, torch.version.cuda)"` before believing the
+version in the error.
+
+**A pip step fails with `fatal error: nv/target: No such file or directory`.**
+That header is probably installed — just not where nvcc looks. Conda's CUDA packages put headers
+under `targets/<arch>/include`, and only some versions also expose them in `include/`:
+
+```bash
+find "$CONDA_PREFIX" -path "*nv/target"                       # is it there at all?
+export CPATH="$CONDA_PREFIX/targets/x86_64-linux/include:$CPATH"
+conda install -p "$CONDA_PREFIX" -c nvidia cuda-cccl=12.4 -y  # or pin it to match
+```
+
+The cause is a toolkit pinned only in part — `cuda-nvcc` and `cuda-cudart-dev` at 12.4 with
+`cuda-cccl` left to resolve to 12.9. `install.py` pins all three and sets `CPATH`.
+
 **`momasplat: cannot find conda`.**
 Activate the environment and run it again — that path needs no conda at all:
 

@@ -298,8 +298,17 @@ def ensure_cuda_toolkit() -> str:
                      "  The splat rasterisers and curobo are CUDA extensions and cannot build\n"
                      "  without it. Install CUDA 12.4 and set CUDA_HOME, then run this again.")
         print("  no nvcc anywhere -- installing the 12.4 toolkit to match the torch cu124 pin")
+        # ★ cuda-cccl MUST BE PINNED TOO, and leaving it out cost a whole build. Measured
+        #   2026-12-02: with only cuda-nvcc and cuda-cudart-dev pinned, conda resolved
+        #   cuda-cccl 12.9, which installs its headers ONLY under
+        #   $PREFIX/targets/x86_64-linux/include -- while cuda-cccl 12.4 (what the working
+        #   environment has) also puts them in $PREFIX/include, where nvcc looks. The 12.4
+        #   cuda_fp16.h then does `#include <nv/target>` and the build dies with
+        #       cuda_fp16.h:4100:10: fatal error: nv/target: No such file or directory
+        #   on a machine where that header IS installed, three directories away. Pin all three
+        #   to the same minor or they do not agree about where headers live.
         run([conda, "install", "-p", sys.prefix, "-c", "nvidia",
-             "cuda-nvcc=12.4", "cuda-cudart-dev=12.4", "-y"])
+             "cuda-nvcc=12.4", "cuda-cudart-dev=12.4", "cuda-cccl=12.4", "-y"])
         nvcc = have("nvcc")
         if not nvcc and not DRY:
             sys.exit("install.py: installed cuda-nvcc and still cannot find nvcc under\n"
@@ -307,6 +316,46 @@ def ensure_cuda_toolkit() -> str:
     root = os.path.dirname(os.path.dirname(nvcc)) if nvcc else sys.prefix
     os.environ["CUDA_HOME"] = root
     os.environ["PATH"] = os.path.join(root, "bin") + os.pathsep + os.environ.get("PATH", "")
+
+    # Belt and braces for the cuda-cccl layout above: conda CUDA packages put their headers
+    # under targets/<arch>/include and only SOME versions also expose them in include/. nvcc
+    # is given -I$CUDA_HOME/include by torch and nothing points at targets/, so add it to CPATH
+    # -- which both nvcc and gcc honour -- when it exists. Costs nothing when it is redundant.
+    for arch in ("x86_64-linux", "sbsa-linux", "aarch64-linux"):
+        inc = os.path.join(root, "targets", arch, "include")
+        if os.path.isdir(inc):
+            cpath = os.environ.get("CPATH", "")
+            if inc not in cpath.split(os.pathsep):
+                os.environ["CPATH"] = inc + (os.pathsep + cpath if cpath else "")
+                print(f"  CPATH += {inc}")
+            break
+
+    # ★ WITHOUT A VISIBLE GPU, TWO OF THE FOUR CUDA BUILDS DIE WITH A BARE IndexError.
+    #   torch's _get_cuda_arch_flags() enumerates the VISIBLE devices when
+    #   TORCH_CUDA_ARCH_LIST is unset; with none visible the list comes back EMPTY and it does
+    #       arch_list[-1] += '+PTX'   ->   IndexError: list index out of range
+    #   eighty lines into a pip log, naming neither CUDA nor the cause. Measured 2026-12-02:
+    #   fused-ssim survives this because its setup.py hardcodes -gencode; diff-gaussian-
+    #   rasterization, simple-knn and curobo do not, so they fail.
+    #   This is not an exotic case -- it is a login node, a build host, or a container started
+    #   without --gpus. Set a list when there is nothing to detect; leave a visible GPU alone,
+    #   because auto-detection then builds for that card only and is much faster.
+    if not os.environ.get("TORCH_CUDA_ARCH_LIST"):
+        visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+        blind = visible is not None and visible.strip() in ("", "-1")
+        if not blind:
+            try:
+                import torch  # already a hard requirement by the time we are here
+                blind = not torch.cuda.is_available() or torch.cuda.device_count() == 0
+            except Exception:
+                blind = True
+        if blind:
+            archs = "7.5;8.0;8.6;8.9+PTX"
+            os.environ["TORCH_CUDA_ARCH_LIST"] = archs
+            print("  no GPU visible -- TORCH_CUDA_ARCH_LIST=%s" % archs)
+            print("    (torch cannot detect which architectures to build for with no device;")
+            print("     set TORCH_CUDA_ARCH_LIST yourself for a card outside that range)")
+
     print(f"  CUDA_HOME={root}  (exported for the builds below)")
     return root
 
@@ -418,6 +467,23 @@ def report(il: bool) -> int:
                            "/usr/local/cuda")
                           if r and os.path.isfile(os.path.join(r, "bin", "nvcc"))), None))
             good = bool(n) and quiet([n, "--version"])
+            # ★ nvcc RUNNING IS NOT nvcc BEING ABLE TO COMPILE. Both 2026-12-02 clean-install
+            #   failures got past `nvcc --version` and died in the compiler: one on a torch it
+            #   should never have resolved, one on <nv/target> sitting three directories from
+            #   where nvcc looks. So check the header the CUDA toolkit's own cuda_fp16.h
+            #   includes, over every place the toolchain actually searches.
+            if good and n:
+                cu = os.path.dirname(os.path.dirname(n))
+                here = [os.path.join(cu, "include")]
+                here += [os.path.join(cu, "targets", a, "include")
+                         for a in ("x86_64-linux", "sbsa-linux", "aarch64-linux")]
+                here += [d for d in os.environ.get("CPATH", "").split(os.pathsep) if d]
+                if not any(os.path.exists(os.path.join(d, "nv", "target")) for d in here):
+                    good = False
+                    why = ("nvcc runs but <nv/target> is not on any include path it searches, so "
+                           "a torch CUDA extension cannot compile. That header is cuda-cccl's; "
+                           "pin it to the toolkit's minor (cuda-cccl=12.4) or add "
+                           "$CUDA_HOME/targets/x86_64-linux/include to CPATH.")
         elif label.startswith("SAM-2 /"):
             miss = [p for p in WEIGHTS if not _big(p)]
             good = not miss
@@ -595,7 +661,16 @@ def main() -> int:
     # Its CUDA submodules need our added #include <cstdint> / <float.h>; without them the
     # rasteriser does not compile against a current toolchain. Those are in the pinned commit.
     run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "wild-gaussians")])
-    run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "fused-ssim")])
+    # ★ --no-build-isolation IS LOAD-BEARING HERE, and it was missing until 2026-12-02.
+    #   fused-ssim's pyproject.toml asks for an UNPINNED "torch" at build time, and pip's
+    #   -c constraint does NOT reach inside a build-isolation environment. So pip resolved a
+    #   fresh torch from PyPI (whatever is newest -- cu130 when this was found), setup.py
+    #   imported THAT one, and torch refused the build by comparing its own CUDA against
+    #   nvcc's:  "The detected CUDA version (12.4) mismatches the version that was used to
+    #   compile PyTorch (13.0)". The env's torch was 2.6.0+cu124 the whole time. Building
+    #   against the installed torch is also the only correct thing: this is an extension FOR it.
+    run(PIP + ["--no-build-isolation", "--no-deps", "-e",
+               os.path.join(HERE, "third_party", "fused-ssim")])
     # ★ THESE THREE WERE MISSING AND THEY ARE NOT OPTIONAL. wild-gaussians is installed
     #   --no-deps, so its two CUDA submodules came along for the ride on this machine and
     #   would not have come along anywhere else -- and wildgaussians/method.py line 25 does
@@ -641,7 +716,12 @@ def main() -> int:
     run(PIP + ["transformers==4.57.6", "tokenizers==0.22.2", "timm==1.0.28",
                "supervision==0.29.1", "pycocotools==2.0.11", "iopath==0.1.10",
                "addict==2.4.0", "yapf==0.43.0"])
-    run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "sam2-momasplat")])
+    # --no-build-isolation for the same reason as fused-ssim above: sam2's pyproject.toml
+    #   asks for an unpinned "torch>=2.5.1" at build time and pip's -c does not reach a build
+    #   environment, so it would download a second, NEWER torch (2.5 GB) just to read metadata
+    #   -- and compile its CUDA extensions against it if they are ever enabled.
+    run(PIP + ["--no-build-isolation", "--no-deps", "-e",
+               os.path.join(HERE, "third_party", "sam2-momasplat")])
     # --no-build-isolation is required, not a preference: GroundingDINO's setup.py shells out to
     # `pip install torch`, which under isolation is a fresh resolve that the constraint blocks,
     # and the error then points at the constraint rather than the cause.

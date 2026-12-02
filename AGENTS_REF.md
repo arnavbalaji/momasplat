@@ -961,6 +961,83 @@ fresh resolve, which the constraint correctly blocks — and the error points at
 rather than the cause. It must be installed with `--no-build-isolation`, which reuses the
 environment's torch. `install.py` does this.
 
+## A CUDA extension builds against the WRONG torch, and the error blames your CUDA
+
+Found 2026-12-02 by building the environment the docs prescribe, in a clean env pinned to
+`torch==2.6.0+cu124`:
+
+```
+RuntimeError: The detected CUDA version (12.4) mismatches the version that was used to
+compile PyTorch (13.0)
+```
+
+**The 13.0 is not the environment's torch.** It is a *second* torch, in the throwaway build
+environment pip created, and it is there because:
+
+- `fused-ssim/pyproject.toml` declares `requires = ["setuptools>=61.0", "wheel", "torch"]` —
+  **unpinned**;
+- pip's `-c constraints.txt` constrains only the OUTER resolve. **It does not reach inside a
+  build-isolation environment** (only `PIP_CONSTRAINT` in the environment does);
+- so pip resolved `torch` fresh from PyPI, got whatever is newest (cu130), and `setup.py`
+  imported that one. `torch.utils.cpp_extension._check_cuda_version` then compared *its* 13.0
+  against `nvcc`'s 12.4 and refused.
+
+The env's own torch was `2.6.0+cu124` the whole time, and `nvcc` was correct at 12.4. Both halves
+of the error message are about packages the user never asked for.
+
+Four local packages declare torch at build time — `fused-ssim`, `curobo_src`, `sam2-momasplat`,
+`Grounded-SAM-2`. Every one must be installed `--no-build-isolation`, which is also the only
+correct thing: a torch extension has to compile against the torch it will be imported beside.
+Two of the four were missing it.
+
+★ **A VERSION IN AN ERROR MESSAGE IS NOT NECESSARILY A VERSION YOU INSTALLED.** Print
+`torch.__version__` and `torch.version.cuda` from the environment before believing it. Here the
+two numbers in the message were 12.4 (right) and 13.0 (a package that existed for ~30 seconds).
+
+!!! note "Why not just set `PIP_CONSTRAINT` globally"
+    It propagates into build environments, which is what you want — but the constraint pins
+    `torch==2.6.0+cu124`, a version that exists only on `download.pytorch.org` and not on PyPI.
+    Any build environment that genuinely needed torch would then fail to find it. Loud is better
+    than silent, but `--no-build-isolation` on the four packages that need it fixes the cause and
+    adds no new failure mode. Tried and backed out deliberately.
+
+## `fatal error: nv/target: No such file or directory`, on a machine where it is installed
+
+The second defect behind the same clean-install attempt, 2026-12-02, found immediately after the
+build-isolation one above stopped masking it:
+
+```
+cuda_fp16.h:4100:10: fatal error: nv/target: No such file or directory
+```
+
+`nv/target` was present the whole time — at `$CONDA_PREFIX/targets/x86_64-linux/include/nv/target`.
+nvcc is handed `-I$CUDA_HOME/include` and nothing points at `targets/`.
+
+**The cause is a mismatched pair of CUDA components, and it is a pin that was missing:**
+
+| env | `cuda-cccl` | `nv/target` lands in |
+|---|---|---|
+| the working env | **12.4.127** | `include/nv/` — on the path |
+| a clean install | **12.9.27** | `targets/x86_64-linux/include/` — not on the path |
+
+`cuda_fp16.h` comes from `cuda-cudart-dev` **12.4** and does `#include <nv/target>`; the **12.9**
+cccl put that header elsewhere. The toolkit step pinned `cuda-nvcc` and `cuda-cudart-dev` to 12.4
+and left `cuda-cccl` unpinned, so conda resolved it to 12.9 and the two halves disagreed about
+where headers live.
+
+Fixed two ways: `cuda-cccl=12.4` is now pinned alongside the other two, **and**
+`targets/<arch>/include` is added to `CPATH` when it exists, so a future layout change cannot
+reproduce this. Both, because the pin fixes this case and the `CPATH` entry fixes the class.
+
+★ **PIN EVERY COMPONENT OF A TOOLKIT TO THE SAME MINOR, NOT JUST THE ONES YOU NAMED.** A partial
+pin lets the solver mix 12.4 and 12.9 packages that each work alone. The clean env had
+`cuda-nvcc 12.4.131`, `cuda-cudart-dev 12.4.127`, `cuda-cccl 12.9.27` and `cuda-version 12.9` all
+at once.
+
+★ **A "missing" header that `find` locates on the same machine is a PATH problem, never an
+install problem.** One `find $CONDA_PREFIX -path "*nv/target"` separated the two, and comparing
+against the environment that works named the version that differed.
+
 ## The object stage dies on `GLIBC_2.34 not found`
 
 `open3d` does not import on an older system — its `libudev.so.1` wants GLIBC 2.34.
