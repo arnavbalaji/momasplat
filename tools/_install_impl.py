@@ -32,11 +32,24 @@ PIP = [sys.executable, "-m", "pip", "install", "-c", CONSTRAINTS]
 DRY = False
 
 
-def run(cmd, **kw):
+def run(cmd, must=True, **kw):
+    """Run a step. `must=True` (the default) STOPS on failure.
+
+    The ordering here is the point -- each step's failure is legible only before the next one
+    runs. Nothing used to enforce it: a failed gsplat build was followed by every later step
+    and then a report listing six things as missing, with the one real error 200 lines up.
+    """
     print("  $", " ".join(cmd) if isinstance(cmd, list) else cmd, flush=True)
     if DRY:
         return subprocess.CompletedProcess(cmd, 0)
-    return subprocess.run(cmd, shell=isinstance(cmd, str), **kw)
+    r = subprocess.run(cmd, shell=isinstance(cmd, str), **kw)
+    if must and r.returncode != 0:
+        sys.exit("\ninstall.py: the command above failed (exit %d), so it stopped here.\n"
+                 "  Nothing after this step would have fixed it, and its own error message is\n"
+                 "  the one to read -- scroll up to just above this line.\n"
+                 "  Fix it and run `python install.py` again; the steps that already succeeded\n"
+                 "  are skipped or are cheap to repeat." % r.returncode)
+    return r
 
 
 def ok(expr: str) -> bool:
@@ -53,8 +66,18 @@ def quiet(cmd) -> bool:
                           stderr=subprocess.DEVNULL).returncode == 0
 
 
-def have(binary: str) -> bool:
-    return shutil.which(binary) is not None
+def have(binary: str) -> str | None:
+    """Full path to `binary`, searching the INTERPRETER'S OWN environment first.
+
+    PATH alone is not enough and the difference is not academic: `python install.py` run with
+    an env's interpreter WITHOUT activating the env has the env's packages but not its bin/ on
+    PATH, so colmap and ffmpeg both read as missing when they are installed and fine. Two false
+    MISSINGs in a report whose whole job is to be believed.
+    """
+    local = os.path.join(os.path.dirname(sys.executable), binary)
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    return shutil.which(binary)
 
 
 def find_conda() -> str | None:
@@ -118,6 +141,10 @@ def checks(il: bool):
         ("SAM-2 / GroundingDINO weights", None,
          "the segmentation stage. They are not in any repository and nothing else fetches "
          "them, so without them the install looks complete and segmentation fails at runtime"),
+        ("pipeline imports", None,
+         "the pipeline's own entry points. This is the check that catches a LAYOUT problem "
+         "rather than a missing package -- a repo that is present but not where a stage looks "
+         "for it, which is how the submodule conversion broke generation once"),
         ("ffmpeg", None,
          "prep writes merged.mp4 and the scene stage REQUIRES it. A broken ffmpeg makes prep "
          "print an error and still exit 0, so this surfaces hours later as a missing file"),
@@ -136,9 +163,55 @@ NEEDED = ["pipeline-momasplat", "3dmoma-action-generation", "epic-fields-code", 
 NEEDED_IL = ["imitation"]
 
 
-def check_submodules() -> list:
+# The segmentation stages open these by NAME, from these directories -- grounded_sam2 runs with
+# third_party/Grounded-SAM-2 as its working directory and resolves `checkpoints/...` and
+# `gdino_checkpoints/...` there; SAM-2 tracking reads its own repo's checkpoints/. The check used
+# to glob only the SAM-2 directory, so it passed with GroundingDINO's weights absent and with
+# Grounded-SAM-2's copy of the SAM-2 weights not linked -- the two files the stage needs most.
+WEIGHTS = [
+    os.path.join(HERE, "third_party", "sam2-momasplat", "checkpoints",
+                 "sam2.1_hiera_large.pt"),
+    os.path.join(HERE, "third_party", "Grounded-SAM-2", "checkpoints",
+                 "sam2.1_hiera_large.pt"),
+    os.path.join(HERE, "third_party", "Grounded-SAM-2", "gdino_checkpoints",
+                 "groundingdino_swint_ogc.pth"),
+]
+
+
+def _big(path, mb=10) -> bool:
+    """Is this a real file of at least `mb`? Never raises: a DANGLING SYMLINK is a file to
+    glob and not a file to stat, and os.path.getsize then raises FileNotFoundError from the
+    middle of the report."""
+    try:
+        return os.path.getsize(path) > mb * 1024 * 1024
+    except OSError:
+        return False
+
+
+def pipeline_imports_ok():
+    """Import the pipeline's own entry points, in a subprocess, in their own directories.
+
+    This is the one check that sees a LAYOUT error. Every stage is a script in a third_party
+    repo that reaches for its siblings, and a repo that is present but not where the stage
+    looks for it fails at import -- which no package check can detect.
+    """
+    repo = os.path.join(HERE, "third_party", "pipeline-momasplat")
+    mods = ["render_cam_delta_nvs", "run_scene_gsplat_with_gsam", "run_object_gsplat",
+            "run_segmentation_parallel"]
+    code = ("import sys; sys.path.insert(0, %r); import importlib\n"
+            "for m in %r:\n"
+            "    importlib.import_module(m)\n" % (repo, mods))
+    r = subprocess.run([sys.executable, "-c", code], cwd=repo,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if r.returncode == 0:
+        return True, ""
+    tail = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+    return False, (tail[-1] if tail else "import failed with no message")
+
+
+def check_submodules(il: bool = False) -> list:
     missing = []
-    for name in NEEDED:
+    for name in (NEEDED_IL if il else NEEDED):
         d = os.path.join(HERE, "third_party", name)
         if not os.path.isdir(d) or not os.listdir(d):
             missing.append(name)
@@ -176,7 +249,7 @@ def apply_upstream_patches() -> None:
         if applied:
             print(f"  {name}: already patched")
             continue
-        r = run(["git", "apply", patch], cwd=repo)
+        r = run(["git", "apply", patch], must=False, cwd=repo)
         if DRY:
             continue
         if r.returncode == 0:
@@ -204,8 +277,7 @@ def fetch_checkpoints(skip: bool) -> None:
         if not os.path.isfile(sh):
             print(f"  ! {label}: no download script at {sh}")
             continue
-        have_any = [f for f in _glob.glob(os.path.join(d, pat))
-                    if os.path.getsize(f) > 10 * 1024 * 1024]
+        have_any = [f for f in _glob.glob(os.path.join(d, pat)) if _big(f)]
         if have_any:
             print(f"  {label}: already downloaded ({len(have_any)} file(s))")
             continue
@@ -213,25 +285,41 @@ def fetch_checkpoints(skip: bool) -> None:
             print(f"  {label}: SKIPPED -- run `bash {sh}` before the segmentation stage")
             continue
         print(f"  {label}: downloading (this is the slow part)")
-        run(["bash", sh], cwd=d)
+        # must=False: a failed download is worth finishing the install around -- the report
+        # names the file and `bash <script>` re-runs it. (The GroundingDINO script uses wget
+        # with no curl fallback, which is the usual reason this one fails.)
+        run(["bash", sh], must=False, cwd=d)
 
-    # Grounded-SAM-2 loads SAM-2's weights from its own checkpoints/ directory, so link rather
-    # than download the same file twice.
+    # Grounded-SAM-2 runs with its own repo as the working directory and opens
+    # `checkpoints/sam2.1_hiera_large.pt` there, so link rather than download the same 900 MB
+    # twice. This is load-bearing: without it GroundingDINO detection fails at runtime, which
+    # is the first stage after a two-hour prep.
     link_dir = os.path.join(HERE, "third_party", "Grounded-SAM-2", "checkpoints")
     src = os.path.join(HERE, "third_party", "sam2-momasplat", "checkpoints",
                        "sam2.1_hiera_large.pt")
-    if os.path.isdir(link_dir) and os.path.isfile(src):
-        dst = os.path.join(link_dir, "sam2.1_hiera_large.pt")
-        if not os.path.exists(dst):
-            print(f"  link {dst} -> {src}")
-            if not DRY:
-                os.symlink(src, dst)
+    dst = os.path.join(link_dir, "sam2.1_hiera_large.pt")
+    if _big(dst):
+        print("  Grounded-SAM-2: SAM-2 weights already in place")
+    elif not _big(src):
+        # Say so. The previous version returned silently when either side was absent, which is
+        # indistinguishable from "nothing to do".
+        print(f"  ! Grounded-SAM-2 needs {dst}\n"
+              f"    and the source {src} is not there yet. Re-run after the SAM-2 download, "
+              f"or copy the file in by hand.")
+    else:
+        print(f"  link {dst} -> {src}")
+        if not DRY:
+            if not os.path.isdir(link_dir):
+                os.makedirs(link_dir)
+            if os.path.lexists(dst):
+                os.remove(dst)      # a dangling link from an earlier layout
+            os.symlink(src, dst)
 
 
 def report(il: bool) -> int:
     print(f"\nMoMaSplat install check  ({sys.executable})\n")
     bad = []
-    missing_sub = check_submodules()
+    missing_sub = check_submodules(il)
     if missing_sub:
         print(f"  [MISSING] third_party/ ({len(missing_sub)} submodules not checked out)")
         bad.append(("third_party submodules",
@@ -239,15 +327,21 @@ def report(il: bool) -> int:
                     "fetch them, and every install step below reads from third_party/"))
     for label, test, why in checks(il):
         if label == "COLMAP binary":
-            good = have("colmap") and quiet(["colmap", "-h"])
+            c = have("colmap")
+            good = bool(c) and quiet([c, "-h"])
         elif label.startswith("SAM-2 /"):
-            import glob as _g
-            good = bool([f for f in
-                         _g.glob(os.path.join(HERE, "third_party", "sam2-momasplat",
-                                              "checkpoints", "*.pt"))
-                         if os.path.getsize(f) > 10 * 1024 * 1024])
+            miss = [p for p in WEIGHTS if not _big(p)]
+            good = not miss
+            if miss:
+                why = why + "\n      missing: " + "\n               ".join(
+                    os.path.relpath(p, HERE) for p in miss)
+        elif label == "pipeline imports":
+            good, detail = pipeline_imports_ok()
+            if not good:
+                why = why + "\n      " + detail
         elif label == "ffmpeg":
-            good = have("ffmpeg") and quiet(["ffmpeg", "-version"])
+            f = have("ffmpeg")
+            good = bool(f) and quiet([f, "-version"])
         else:
             good = ok(test)
         print(f"  [{'ok' if good else 'MISSING'}] {label}")
@@ -273,12 +367,17 @@ def vendor_pycolmap_scene() -> None:
     if ok("import pycolmap_scene; assert hasattr(pycolmap_scene, 'SceneManager')"):
         print("  pycolmap_scene already present")
         return
-    import site
-    target = os.path.join(site.getsitepackages()[0], "pycolmap_scene")
+    import sysconfig
+    # sysconfig, not site.getsitepackages()[0]: in a venv that list can lead with the SYSTEM
+    # site-packages, and the vendored package would land outside the environment being built.
+    target = os.path.join(sysconfig.get_paths()["purelib"], "pycolmap_scene")
     with tempfile.TemporaryDirectory() as tmp:
         r = run([sys.executable, "-m", "pip", "install", "--no-deps", "--target", tmp,
-                 "pycolmap==0.0.1"])
+                 "pycolmap==0.0.1"], must=False)
         src = os.path.join(tmp, "pycolmap")
+        if DRY:
+            print(f"  would vendor -> {target}")
+            return
         if r.returncode != 0 or not os.path.isdir(src):
             sys.exit("install.py: could not fetch the pure-python pycolmap (0.0.1).\n"
                      "  It provides SceneManager, which gsplat's COLMAP loader needs.\n"
@@ -382,14 +481,15 @@ def main() -> int:
                "@2f23ca2ea9638cecad7f7220795210fc6b8353c3"])
 
     print("\n== video ==")
-    if not (have("ffmpeg") and quiet(["ffmpeg", "-version"])):
+    _ff = have("ffmpeg")
+    if not (_ff and quiet([_ff, "-version"])):
         print("  ffmpeg will not start. The usual cause on an older system is libsystemd0 261, "
               "which needs GLIBC 2.32+; ffmpeg links it through pulseaudio. Downgrading is "
               "targeted and safe -- it is a leaf library:")
         c2 = find_conda()
         if c2:
             run([c2, "install", "-y", "-p", sys.prefix, "-c", "conda-forge",
-                 "libsystemd0=257.13"])
+                 "libsystemd0=257.13"], must=False)
 
     print("\n== model checkpoints ==")
     fetch_checkpoints(a.no_checkpoints)
