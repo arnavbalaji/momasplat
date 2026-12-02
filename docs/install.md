@@ -63,11 +63,18 @@ python install.py --dry-run    # see every command first, run nothing
 python install.py
 ```
 
-That installs splatting, COLMAP, segmentation and object reconstruction into the active
-environment, applies our changes to the upstream repositories we cannot fork, downloads the
-SAM-2 and GroundingDINO weights (~2.5 GB — `--no-checkpoints` skips them), and verifies each
-step. It is ordered so a failure stops before the next step can confuse it. Every `pip install` is constrained to `torch==2.6.0+cu124` — `transformers`, `timm`
-and `kornia` will each happily pull a newer torch, which silently breaks Isaac and gsplat.
+That installs splatting, COLMAP, segmentation and object reconstruction into the environment
+that owns the interpreter you ran it with, applies our changes to the upstream repositories we
+cannot fork, downloads the SAM-2 and GroundingDINO weights (~2.5 GB — `--no-checkpoints` skips
+them), and verifies each step. It is ordered so a failure stops before the next one can confuse
+it.
+
+Every `pip install` is constrained to `torch==2.6.0+cu124`: `transformers`, `timm` and `kornia`
+will each happily pull a newer torch, which silently breaks Isaac and gsplat.
+
+!!! tip "If `python` is Python 2 on your machine"
+    It still is on many. `install.py` will say so and tell you to use `python3 install.py`
+    rather than failing with a syntax error.
 
 ## 4. Check the install
 
