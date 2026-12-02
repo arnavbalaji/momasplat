@@ -24,7 +24,7 @@ STEPS = ("prep", "segment", "track", "scene", "object")
 
 # `poses` is not a pipeline stage. It is the scene step's post-training work, exposed
 # separately so a scene run that trained fine and failed afterwards can be finished without
-# retraining the splat. See docs/KNOWN_ISSUES.md.
+# retraining the splat. See docs/troubleshooting.md.
 EXTRA_STEPS = ("poses",)
 
 SCRIPTS = {
@@ -202,7 +202,7 @@ def step_config(cfg: dict, step: str, out_dir: str) -> str:
         # Sim(3) step, after VGGT has already run.
         # These were two environments, split only because two different packages are both
         # called `pycolmap`. With the pure-python one vendored as `pycolmap_scene`, one env
-        # serves both. See INSTALL.md.
+        # serves both. See docs/install.md.
         if not o.get("nav_demo"):
             o["nav_demo"] = _nav_demos(cfg["input_dir"],
                                        bool(cfg.get("nav_from_man_approach")))

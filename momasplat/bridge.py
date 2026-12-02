@@ -33,7 +33,7 @@ simulator's metric world frame; that is a property of those artefacts, not of th
 
 The scene scale is not a single number on every capture -- two navigation demos of the same real
 scene gave 8.67 and 11.31 units/m. Everything produced here inherits that uncertainty; see
-docs/KNOWN_ISSUES.md.
+docs/troubleshooting.md.
 """
 from __future__ import annotations
 import json

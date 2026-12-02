@@ -13,7 +13,7 @@ metric_cam: false
 #                              the object. RETIRED. Nothing in this release reads `obs/left`.
 #     - the BASE anchor     -- `obs/base[man_start_index]`, the recorded base pose that novel
 #                              base poses are sampled around. Required, and settled.
-#     - the anchor-yaw shift -- a correction inside the sampler; see docs/KNOWN_ISSUES.md.
+#     - the anchor-yaw shift -- a correction inside the sampler; see docs/troubleshooting.md.
 #   `disable_anchor_placement` toggles only the BASE one: false places the robot base at the
 #   recorded anchor, true forces it to the simulator's origin (a diagnostic). It has nothing to
 #   do with the gripper.
@@ -27,7 +27,7 @@ scene_poses:      ${root}/v20_processed/scene_poses_fk_colmap.npz
 
 # --- object -----------------------------------------------------------------
 # object_poses: the ANCHOR-FREE trajectory (no gripper term, no obs/left).
-# See DEVIATIONS.md. obj_poses_settle_yawfix.npz is the OLD anchor-era file.
+# See notes/deviations.md. obj_poses_settle_yawfix.npz is the OLD anchor-era file.
 object_sources:
   - object_ckpt:     ${root}/v20_processed/object_gsplat_results_iou_0.5_obj_0_v20c/ckpts/ckpt_bridgescale.pt
     object_data_dir: ${root}/v15b_processed/filtered_obj_0v15c_all_0.5

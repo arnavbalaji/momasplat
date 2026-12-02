@@ -113,7 +113,7 @@ complete.
 
 ## 2. Build the environment, skipping Isaac
 
-[INSTALL.md](install.md) builds `momasplat_gen` on top of the environment that OmniGibson
+[the install page](../docs/install.md) builds `momasplat_gen` on top of the environment that OmniGibson
 creates in **step 1**. Without Isaac, create that environment yourself and then follow the rest
 unchanged:
 

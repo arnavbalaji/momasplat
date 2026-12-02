@@ -72,7 +72,7 @@ Four files, and two of them are the difference between training and not training
 | file | why |
 |---|---|
 | `scripts/train.py` | `torch.compile(..., mode='reduce-overhead')` enables CUDA graphs, which require that no output tensor is held across iterations — and `bc_transformer.forward` holds one. Under torch 2.7 the **second** optimisation step dies with *"accessing tensor output of CUDAGraphs that has been overwritten by a subsequent run"*. `TORCHINDUCTOR_CUDAGRAPHS=0` does **not** override an explicit `mode=`, so the mode is chosen in code. `IMITATION_COMPILE_MODE` = `default` (ours, compile without CUDA graphs) / `off` / `reduce-overhead` (upstream). |
-| `utils/log_utils.py` | wandb < 0.14 accepted an arbitrary string as `resume`; wandb ≥ 0.15 validates it against `{allow, must, never, auto}` and raises. The experiment name now goes to `name` and `resume='allow'`. **This is direct evidence that `requirements.txt`'s `wandb==0.13.1` pin is stale** — see [INSTALL.md](install.md). |
+| `utils/log_utils.py` | wandb < 0.14 accepted an arbitrary string as `resume`; wandb ≥ 0.15 validates it against `{allow, must, never, auto}` and raises. The experiment name now goes to `name` and `resume='allow'`. **This is direct evidence that `requirements.txt`'s `wandb==0.13.1` pin is stale** — see [the install page](../docs/install.md). |
 | `models/image_nets.py` | optional ImageNet initialisation for the ResNet-18 visual encoder. It matters on a dataset this small (~8.5k transitions). Default `False`, so existing configs are unchanged. |
 | `algo/diffusion_policy.py` | per-channel action loss weighting, **off unless `DZ_WEIGHT` is set**. Actions are 7-D and `eef_dz` (index 5) carries only 1–4% of the positional variance, so plain MSE barely penalises it — yet it alone decides whether the gripper-close gate fires. |
 
@@ -137,7 +137,7 @@ from the showcase video — but removing the code is what makes that true by con
 
 **The problem they papered over was real, and it is now fixed at the root.** The gripper rendered
 above the bottle because the robot's head is tilted +7.33° from what the model assumed; see
-`HEAD2_CALIB_DEG` above and [KNOWN_ISSUES.md](troubleshooting.md). What remains is cosmetic: the
+`HEAD2_CALIB_DEG` above and [Troubleshooting](../docs/troubleshooting.md). What remains is cosmetic: the
 fingers still render as two flat plates rather than closing around the bottle, which is the
 gripper's shape in the robot model.
 

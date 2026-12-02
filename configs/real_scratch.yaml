@@ -24,7 +24,7 @@ scene_checkpoint: ${root}/runs/scratch_real/processed/gsplat_scene/checkpoint-50
 scene_colmap_dir: ${root}/runs/scratch_real/processed/scene_colmap/colmap
 scene_images_dir: ${root}/runs/scratch_real/processed/shared_frames_merged
 # Written by `reconstruct --step scene`. demo_59's base is PARKED, so the one registered frame
-# (global 1207) is the camera for the whole episode. See docs/KNOWN_ISSUES.md.
+# (global 1207) is the camera for the whole episode. See docs/troubleshooting.md.
 scene_poses:      ${root}/runs/scratch_real/processed/scene_poses_full_demo_59.npz
 
 # --- object ------------------------------------------------------------------
@@ -60,5 +60,5 @@ default_demo: demo_59
 #   the support-plane placement: the bottle measures 3.3950 scene units tall, and it is ~0.20 m,
 #   so 16.97 units/m. The navigation demos of the same reconstruction give 16.00 (demo_46) and
 #   21.28 (demo_120), so this agrees with demo_46 to 6%. Measure the bottle to pin it exactly.
-#   See docs/KNOWN_ISSUES.md.
+#   See docs/troubleshooting.md.
 scene_units_per_metre: 16.97

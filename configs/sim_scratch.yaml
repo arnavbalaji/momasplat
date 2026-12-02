@@ -37,7 +37,7 @@ scene_units_per_metre: 8.1
 # obs/cam_pose, which agrees to 3.2 cm). Umeyama 8.08 and 7.78 u/m; path-length ratio 8.34 and
 # 8.63; median pairwise ratio 9.23 and 9.17. The two clips agree to ~4%, where the real
 # capture's two nav demos disagree by 30% -- so the scale drift is a property of that capture,
-# not of the method. 8.1 is the Umeyama figure; see docs/KNOWN_ISSUES.md.
+# not of the method. 8.1 is the Umeyama figure; see docs/troubleshooting.md.
 #
 # The floor plane the base drives on, in scene units. Measured as the smallest right-singular
 # direction of the 250 registered nav camera centres -- the one direction the near-planar

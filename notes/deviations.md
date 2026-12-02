@@ -180,7 +180,7 @@ the degenerate form a parked base forces. Nothing in the chain reads `obs/left` 
 > moving camera watching a static object in the same episode) fixed the fit's conditioning and did
 > **not** fix the rotation. Searching orientation inside the placement did help, 0.194 → 0.468.
 > Neither reaches real's 0.847, so the from-scratch sim object is still an open issue; see
-> [KNOWN_ISSUES.md](troubleshooting.md) for what the measurements have ruled out.
+> [Troubleshooting](../docs/troubleshooting.md) for what the measurements have ruled out.
 
 **Result**, IoU against the recorded mask across the task: 0.845 / 0.849 / 0.831 / 0.777 / 0.550
 (the last is where the gripper occludes the bottle), silhouette centre within 10–13 px. Against

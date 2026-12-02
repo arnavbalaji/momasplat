@@ -12,7 +12,7 @@ metric_cam: true
 # ★ MEASURED 2026-10-19 (was a guess). Nav-demo COLMAP camera centres vs the robot's own
 #   camera position from obs/base + head_fk: demo_46 -> 8.67, demo_120 -> 11.31 units/m.
 #   TWO NAV DEMOS OF THE SAME SCENE DISAGREE BY 30%, so this is a midpoint, not a constant.
-#   See docs/KNOWN_ISSUES.md. Deriving it per-demo from that demo's own anchor is the fix.
+#   See docs/troubleshooting.md. Deriving it per-demo from that demo's own anchor is the fix.
 scene_units_per_metre: 9.71
 scene_up: [-0.0164, 0.9768, 0.2137]
 # ★ STILL GUESSES. head_fk.t_base_xtion_optical() gives the camera pose exactly from the
@@ -25,7 +25,7 @@ cam_fwd_m: 0.15
 #   angles puts the SIMULATED gripper 7.0 cm beyond the real one -- the "gripper floats above
 #   the bottle" defect. The 7.0 cm is read from the URDF chain, not fitted.
 # ★ OFF. The 7.0 cm below is a REAL modelling error (verified against the URDF), but it is
-#   NOT the cause of the visible gripper offset -- see docs/KNOWN_ISSUES.md. Turning it on
+#   NOT the cause of the visible gripper offset -- see docs/troubleshooting.md. Turning it on
 #   moves the arm sideways by 7 cm and does not reduce the ~10.5 cm VERTICAL error, and it
 #   pushed part of the arm out of frame. Leave it off until the vertical error is understood.
 eef_target_grasp_frame: false

@@ -183,7 +183,7 @@ def run(run_dir: str) -> int:
         else:
             print(f"[momasplat] could not measure any pose: no "
                   f"frames/<demo>/<pose>/<frame>_object.png under {run_dir}.")
-            print("[momasplat] That layer is what this check reads -- see docs/KNOWN_ISSUES.md.")
+            print("[momasplat] That layer is what this check reads -- see docs/troubleshooting.md.")
         return 1
 
     origin = [r for r in results if abs(r[0]) < 1e-6]
@@ -287,7 +287,7 @@ def run(run_dir: str) -> int:
                       "            perfect gap, so look at this one before calling it good.")
     if bad:
         print(f"\n[momasplat] {bad} pose(s) look decoupled. This is invisible at the origin and "
-              "invisible in\n            robot-coverage numbers -- see docs/KNOWN_ISSUES.md "
+              "invisible in\n            robot-coverage numbers -- see docs/troubleshooting.md "
               '"Two defects that are\n            invisible at the origin pose".')
     else:
         print("\n[momasplat] every novel pose tracks the origin. Still LOOK at one video.")

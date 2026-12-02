@@ -45,7 +45,7 @@ def _ffmpeg() -> str:
         except Exception:
             continue
     raise SystemExit("momasplat: no working ffmpeg found. Install one into the env "
-                     "(see INSTALL.md -- libsystemd0 can break it).")
+                     "(see docs/install.md -- libsystemd0 can break it).")
 
 
 def _frames_from_h5(path: str):

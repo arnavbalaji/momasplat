@@ -307,7 +307,7 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
         p = (R @ core.T).T @ up
         return H / float(np.percentile(p, 99) - np.percentile(p, 1))
 
-    # The upright prior (see docs/DEVIATIONS.md). This placement fixes position and scale but
+    # The upright prior (see notes/deviations.md). This placement fixes position and scale but
     # inherits rotation from the 6.3 Sim(3), so a capture whose 6.3 rotation is wrong cannot be
     # rescued by sliding the model at any position. The object stands on a surface, so its long
     # axis should be vertical.
