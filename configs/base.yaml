@@ -108,8 +108,12 @@ overwrite_h5: false
 auto_viz_sample: false
 
 # --- environment -----------------------------------------------------------
+# A HINT, not a requirement: if this path does not exist, $CONDA_EXE, then PATH, then the usual
+# install locations are tried, and only then does it give up with an instruction.
 conda_bin: /data-local/arnavb21/miniconda3/bin/conda
 ik_conda_env: momasplat_gen
 gsplat_env: momasplat_gen
+# NOT read by anything the CLI runs -- gsplat finds CUDA through torch's own _find_cuda_home().
+# It is consumed only by the legacy standalone samplers, so leave it alone unless you use those.
 cuda_home: /data-local/arnavb21/miniconda3/envs/momasplat_gen
 gsplat_cuda_device: '0'

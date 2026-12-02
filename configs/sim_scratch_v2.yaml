@@ -55,7 +55,7 @@ scene_up: [0.227151, 0.926913, -0.298722]
 #     Two estimators agreeing is not evidence; they can share a blind spot.
 
 # --- scene ------------------------------------------------------------------------------------
-scene_checkpoint: ${root}/runs/scratch_sim_v2/processed/gsplat_scene/checkpoint-50000
+scene_checkpoint: ${root}/runs/scratch_sim_v2/processed/gsplat_scene/checkpoint-35000
 scene_colmap_dir: ${root}/runs/scratch_sim_v2/processed/scene_colmap/colmap
 scene_images_dir: ${root}/runs/scratch_sim_v2/processed/shared_frames_merged
 scene_poses:      ${root}/runs/scratch_sim_v2/processed/scene_poses_full_demo_8.npz

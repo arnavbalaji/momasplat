@@ -22,6 +22,26 @@ def _deep_merge(a: dict, b: dict) -> dict:
     return out
 
 
+def find_conda(configured=None) -> str:
+    """Resolve the conda binary.
+
+    A hardcoded path under one person's home makes the repo unusable for anyone else, so the
+    configured value is only a hint: it wins if it exists, otherwise $CONDA_EXE, then PATH, then
+    the usual install locations. Generation used the configured value directly and failed with a
+    bare "no such file" on any machine but ours; reconstruction already resolved it.
+    """
+    import shutil
+    for c in (configured, os.environ.get("CONDA_EXE"), shutil.which("conda"),
+              os.path.expanduser("~/miniconda3/bin/conda"),
+              os.path.expanduser("~/miniforge3/bin/conda"),
+              os.path.expanduser("~/anaconda3/bin/conda")):
+        if c and os.path.exists(c):
+            return c
+    raise SystemExit(
+        "momasplat: cannot find conda.\n"
+        "  Set CONDA_EXE, put conda on PATH, or set `conda_bin` in configs/base.yaml.")
+
+
 def _expand(node, vars_: dict):
     if isinstance(node, str):
         return _VAR.sub(lambda m: str(vars_.get(m.group(1), m.group(0))), node)
@@ -73,6 +93,7 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
             "      export MOMASPLAT_ROOT=/path/to/your/data\n"
             "  or edit `root:` in the config you are running.")
     cfg = _expand(cfg, {"root": cfg["root"], "domain": cfg["domain"], "repo_root": HERE})
+    cfg["conda_bin"] = find_conda(cfg.get("conda_bin"))
 
     demo = (cfg.get("demo_names") or [cfg.get("default_demo")])[0]
     cfg["demo_names"] = [demo]

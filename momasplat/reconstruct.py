@@ -38,23 +38,10 @@ SCRIPTS = {
 _SEG_SKIP = {"segment": "sam2,postprocessing", "track": "gsam"}
 
 
-def _find_conda(configured: str | None) -> str:
-    """Resolve the conda binary.
-
-    A hardcoded path under one person's home makes the repo unusable for anyone else, so the
-    configured value is only a hint: it wins if it exists, otherwise fall back to $CONDA_EXE,
-    then PATH, then the usual install locations.
-    """
-    import shutil
-    cands = [configured, os.environ.get("CONDA_EXE"), shutil.which("conda"),
-             os.path.expanduser("~/miniconda3/bin/conda"),
-             os.path.expanduser("~/miniforge3/bin/conda"),
-             os.path.expanduser("~/anaconda3/bin/conda")]
-    for c in cands:
-        if c and os.path.exists(c):
-            return c
-    raise SystemExit("momasplat: cannot find conda. Set CONDA_EXE or `conda_bin` in "
-                     "configs/recon_base.yaml.")
+def _find_conda(configured):
+    """Kept as a name; the implementation lives in config.find_conda so the two entry points
+    cannot drift apart."""
+    return _cfg.find_conda(configured)
 
 
 def load(domain: str) -> dict:
