@@ -18,6 +18,23 @@ PIPELINE = os.path.join(_HERE, "third_party", "pipeline-momasplat",
                         "render_cam_delta_nvs.py")
 
 
+def _fk_dir(cfg=None) -> str:
+    """Where head_fk / arm_fk live.
+
+    The repo's own checkout first. This used to be `<cfg["root"]>/3dmoma-action-generation` --
+    `root` is the DATA root, not the repo, and the two coincide only on the machine this was
+    written on. Everywhere else the import failed, and the camera offset then fell back to the
+    config's GUESSES, which are exactly right at the origin pose and wrong at every novel one.
+    """
+    cands = [os.path.join(_HERE, "third_party", "3dmoma-action-generation")]
+    if cfg and cfg.get("root"):
+        cands.append(os.path.join(cfg["root"], "3dmoma-action-generation"))
+    for d in cands:
+        if os.path.isdir(d):
+            return d
+    return cands[0]
+
+
 def _gen(args):
     ov = {}
     if args.demo:    ov["demo_names"] = [args.demo]
@@ -223,7 +240,7 @@ def _cam_offset_from_fk(cfg):
         import json as _json
         import h5py as _h5
         import numpy as _np
-        sys.path.insert(0, os.path.join(cfg["root"], "3dmoma-action-generation"))
+        sys.path.insert(0, _fk_dir(cfg))
         import head_fk as _hfk
         demo = cfg["demo_names"][0]
         trim = _json.load(open(cfg["ik_start_end_json"]))[demo]
@@ -450,7 +467,7 @@ def _demos(args):
     # Say at the point of use whether this trajectory came out of the pipeline. `object-poses`
     # writes `obj_poses_anchorfree_<domain>[_<variant>]_<demo>.npz`; anything else was authored
     # some other way, and on the real capture that is a hand-fitted file -- the last remaining
-    # hack in the release. It is disclosed in docs/DEVIATIONS.md, but a reader meets the
+    # hack in the release. It is disclosed in notes/deviations.md, but a reader meets the
     # filename here first and has no way to tell the two apart by looking at it.
     _base = os.path.basename(posefile)
     print(f"  source: {_base}")
@@ -470,7 +487,7 @@ def _demos(args):
             print("    than by the shipped command, so it is not reproducible from the CLI "
                   "alone.")
         print(f"    For a chain with only pipeline output, use `--variant {_var}`. "
-              "See docs/DEVIATIONS.md.")
+              "See notes/deviations.md.")
     print()
     for frac, n, d in rows[:25]:
         print(f"    {d:14s} {n:5d} frames  {frac*100:5.1f}% covered")
@@ -496,7 +513,7 @@ def _bridge_cmd(args):
     import h5py
     import numpy as np
     cfg = config.load(args.domain, variant=getattr(args, "variant", None))
-    sys.path.insert(0, os.path.join(cfg["root"], "3dmoma-action-generation"))
+    sys.path.insert(0, _fk_dir(cfg))
     from head_fk import t_base_xtion_optical
     from arm_fk import t_base_left_eef
 
@@ -529,7 +546,7 @@ def _bridge_cmd(args):
     if scale is None:
         raise SystemExit("momasplat: pass --scale (scene COLMAP units per metre). Measured on "
                          "the real capture: 8.67 from demo_46, 11.31 from demo_120 -- they "
-                         "disagree by 30%, so there is no safe default. See docs/KNOWN_ISSUES.md")
+                         "disagree by 30%, so there is no safe default. See docs/troubleshooting.md")
     s3 = _bridge.build(c2w[k], base, float(hj[0]), float(hj[1]), torso, scale,
                        t_base_xtion_optical)
 
@@ -551,7 +568,7 @@ def _bridge_cmd(args):
     # ---- CHECK: back-project the object into the robot's frame and see whether it lands in the
     # hand. Prefer the object-pose file the run will actually use: it encodes the placement
     # generation applies, so the check tests the real thing. The 6.3-aligned cloud is a
-    # fallback, and on some captures its own placement is well off (see KNOWN_ISSUES), so a
+    # fallback, and on some captures its own placement is well off (see docs/troubleshooting.md), so a
     # check built on it can score a correct bridge as wrong.
     #
     # Never a run's centroids.json: that is written by a previous generation run, so with
@@ -742,7 +759,7 @@ def main(argv=None):
     rc.add_argument("--step", default="all",
                     choices=["all"] + list(_recon.STEPS) + list(_recon.EXTRA_STEPS),
                     help="prep -> segment -> track -> scene -> object; `poses` re-runs just "
-                         "the scene step's post-training work (see docs/KNOWN_ISSUES.md)")
+                         "the scene step's post-training work (see docs/troubleshooting.md)")
     rc.add_argument("--gpu")
     rc.add_argument("--dry-run", action="store_true")
     rc.add_argument("--force", action="store_true",

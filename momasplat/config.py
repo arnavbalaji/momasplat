@@ -7,7 +7,7 @@ base.yaml once, each domain supplies only its roots and the three flags that gen
 the run name derives the four output paths that must agree.
 """
 from __future__ import annotations
-import copy, os, re, yaml
+import copy, os, re, sys, yaml
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIGS = os.path.join(HERE, "configs")
@@ -31,15 +31,30 @@ def find_conda(configured=None) -> str:
     bare "no such file" on any machine but ours; reconstruction already resolved it.
     """
     import shutil
-    for c in (configured, os.environ.get("CONDA_EXE"), shutil.which("conda"),
+    prefix = os.environ.get("CONDA_PREFIX")
+    beside = os.path.dirname(HERE)   # conda installed next to the checkout -- see below
+    for c in (configured, os.environ.get("MOMASPLAT_CONDA"), os.environ.get("CONDA_EXE"),
+              shutil.which("conda"),
+              os.path.join(prefix, "bin", "conda") if prefix else None,
+              os.path.join(prefix, "..", "..", "bin", "conda") if prefix else None,
+              os.path.join(sys.prefix, "..", "..", "bin", "conda"),
               os.path.expanduser("~/miniconda3/bin/conda"),
               os.path.expanduser("~/miniforge3/bin/conda"),
-              os.path.expanduser("~/anaconda3/bin/conda")):
+              os.path.expanduser("~/mambaforge/bin/conda"),
+              os.path.expanduser("~/anaconda3/bin/conda"),
+              # $HOME is a small NFS quota on many shared machines, so conda ends up beside the
+              # work rather than in the home directory. bin/momasplat looks here too.
+              os.path.join(beside, "miniconda3", "bin", "conda"),
+              os.path.join(beside, "miniforge3", "bin", "conda"),
+              "/opt/conda/bin/conda"):
         if c and os.path.exists(c):
-            return c
+            return os.path.realpath(c)
     raise SystemExit(
         "momasplat: cannot find conda.\n"
-        "  Set CONDA_EXE, put conda on PATH, or set `conda_bin` in configs/base.yaml.")
+        "  Easiest fix -- activate the environment and run this again:\n"
+        "      conda activate momasplat_gen\n"
+        "  Or: export MOMASPLAT_CONDA=/path/to/bin/conda, or set `conda_bin` in "
+        "configs/base.yaml.")
 
 
 def _expand(node, vars_: dict):

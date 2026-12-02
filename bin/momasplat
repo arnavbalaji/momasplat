@@ -16,24 +16,51 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_NAME="${MOMASPLAT_ENV:-momasplat_gen}"
 
-# Find conda, in the same order as momasplat/config.py's find_conda() so the shell wrapper and
-# the Python both behave the same: $CONDA_EXE, then PATH, then the usual install locations.
-CONDA="${CONDA_EXE:-}"
-[ -n "$CONDA" ] || CONDA="$(command -v conda 2>/dev/null || true)"
-for c in "$HOME/miniconda3/bin/conda" "$HOME/miniforge3/bin/conda" "$HOME/anaconda3/bin/conda"; do
-  [ -n "$CONDA" ] && break
-  [ -x "$c" ] && CONDA="$c"
+# ── 1. The environment is already active. ────────────────────────────────────────────────────
+# This is the normal case after following the install page, and it needs no conda at all. Doing
+# it first also makes the wrapper work where `conda` exists only as a shell function defined by
+# the user's profile — functions are not inherited by this script, so no amount of searching
+# finds one.
+if [ -n "${CONDA_PREFIX:-}" ] && [ "$(basename "$CONDA_PREFIX")" = "$ENV_NAME" ] \
+   && [ -x "$CONDA_PREFIX/bin/python" ]; then
+  cd "$HERE"
+  exec "$CONDA_PREFIX/bin/python" -m momasplat "$@"
+fi
+
+# ── 2. Otherwise find conda. ─────────────────────────────────────────────────────────────────
+# Same order as momasplat/config.py's find_conda() and install.py's, so all three agree.
+# $MOMASPLAT_CONDA is the escape hatch for an install in none of the usual places. The two
+# candidates beside this checkout are there because $HOME is a small NFS quota on a lot of
+# shared machines, so conda gets installed next to the work rather than in the home directory.
+CONDA=""
+for c in "${MOMASPLAT_CONDA:-}" "${CONDA_EXE:-}" "$(command -v conda 2>/dev/null || true)" \
+         "${CONDA_PREFIX:-}/bin/conda" "${CONDA_PREFIX:-}/../../bin/conda" \
+         "$HOME/miniconda3/bin/conda" "$HOME/miniforge3/bin/conda" \
+         "$HOME/mambaforge/bin/conda" "$HOME/anaconda3/bin/conda" \
+         "$(dirname "$HERE")/miniconda3/bin/conda" \
+         "$(dirname "$HERE")/miniforge3/bin/conda" \
+         "/opt/conda/bin/conda" "/usr/local/miniconda3/bin/conda" \
+         "/usr/local/anaconda3/bin/conda"; do
+  # -x, not -n: `command -v conda` prints the bare word `conda` when conda is a shell FUNCTION
+  # (which is how conda's own init installs it), and running that word fails three lines later
+  # with a message about the env rather than about conda.
+  [ -n "$c" ] && [ -x "$c" ] && { CONDA="$c"; break; }
 done
 if [ -z "$CONDA" ]; then
   echo "momasplat: cannot find conda." >&2
-  echo "           Set CONDA_EXE to your conda binary, or put conda on PATH." >&2
+  echo "           Easiest fix -- activate the environment and run this again:" >&2
+  echo "               conda activate $ENV_NAME" >&2
+  echo "           Or point us at the binary:  export MOMASPLAT_CONDA=/path/to/bin/conda" >&2
   exit 1
 fi
-PY="$("$CONDA" run -n "$ENV_NAME" python -c 'import sys; print(sys.executable)' 2>/dev/null | tail -1)"
+
+# `|| true` is load-bearing: under `set -e -o pipefail` a failing command substitution aborts
+# the script, so a wrong env name exited SILENTLY instead of printing the three lines below.
+PY="$("$CONDA" run -n "$ENV_NAME" python -c 'import sys; print(sys.executable)' 2>/dev/null | tail -1 || true)"
 if [ -z "$PY" ] || [ ! -x "$PY" ]; then
-  echo "momasplat: conda env '$ENV_NAME' not found." >&2
+  echo "momasplat: conda env '$ENV_NAME' not found (using $CONDA)." >&2
   echo "           Create it and run \`python install.py\` -- see docs/install.md." >&2
-  echo "           (override with MOMASPLAT_ENV=<name>)" >&2
+  echo "           (override the name with MOMASPLAT_ENV=<name>)" >&2
   exit 1
 fi
 cd "$HERE"

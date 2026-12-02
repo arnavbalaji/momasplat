@@ -8,10 +8,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 env_name: momasplat_gen
 repo: ${repo_root}/third_party/pipeline-momasplat
-# Only a hint. If this path does not exist, $CONDA_EXE, then PATH, then the usual install
-# locations are tried, so the repo works on a machine that is not this one.
-# A HINT, not a requirement -- see configs/base.yaml.
-conda_bin: /data-local/arnavb21/miniconda3/bin/conda
+# A HINT, not a requirement -- resolved the same way as in configs/base.yaml.
+conda_bin: conda
 cuda_devices: "0"
 
 paths:
@@ -46,7 +44,7 @@ scene:
 
 object:
   object_index: 0
-  iou_threshold: 0.5            # ★ DEVIATION: §6.2.2 says 0.8. See DEVIATIONS.md
+  iou_threshold: 0.5            # ★ DEVIATION: §6.2.2 says 0.8. See notes/deviations.md
   skip: ""                      # "" = filter + vggt + sim3 + gsplat + interpolate
   use_ba: true
   # ★★★★★ PAPER-FAITHFUL, AND IT WAS NEVER SET AFTER THE REFACTOR.
@@ -61,7 +59,7 @@ object:
   use_depth_maps: true
   center_crop: true             # ★ NOT in the paper, but FUNCTIONALLY NECESSARY on real data:
                                 #   uncropped the object is ~60x60 px after VGGT's downsample and
-                                #   19/400 frames register. See docs/DEVIATIONS.md.
+                                #   19/400 frames register. See notes/deviations.md.
   global_json: global_start_end_frames.json
   keep_first_frame_per_demo: true
   keep_last_frame_per_demo: true
