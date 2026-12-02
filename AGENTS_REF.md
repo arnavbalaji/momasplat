@@ -1042,6 +1042,30 @@ level, so it is not optional even though `MOMASPLAT_WANDB` controls whether it *
 ★ **A SINGLE "pipeline imports" CHECK ONLY EVER NAMES THE FIRST MISSING MODULE.** Each clean-install
 round surfaced exactly one more. Expect to iterate rather than to fix it once.
 
+## A SUCCESSFUL install exited 1, and the two culprits are not install steps
+
+Measured 2026-12-02 at the end of a clean install that completed every step and passed 19 of 21
+checks: `install.py` ended `exit=1`. The two it reported are the two it does not install --
+**`CUDA visible`** (a property of the machine) and **`omnigibson`** (BEHAVIOR-1K's own
+`setup.sh`, which the docs tell you to run separately). So a correct install always exits 1 on a
+GPU-less build host and on the documented Isaac-separately path.
+
+- A successful install that reports failure is worse than no exit code at all: anything
+  scripting it reads 1 and stops, and a reader concludes the install broke.
+- FIXED: `NOT_OURS` in `tools/_install_impl.py` names those two. Only what `install.py` installs
+  sets its exit code; they are printed under "things install.py does not install" instead.
+- ★ **`--check` STILL COUNTS BOTH, because it answers a different question.** `momasplat check`
+  means "can I run the pipeline", and you cannot generate without a GPU or without Isaac. The
+  same report, two callers, two exit-code policies -- `report(..., after_install=True)` selects
+  which.
+- CALIBRATED BOTH WAYS, as this project requires: with only those two missing it exits **0** and
+  names them as separate steps; with `gsplat` additionally broken (monkeypatched) it exits **1**
+  naming gsplat ALONE. Controls: `--check` in `momasplat_gen` and `momasplat_il` both still
+  exit 0 and are unchanged.
+- ⇒ THE GENERAL POINT: an exit code has to answer ONE question. This one was being asked to
+  answer "did the install work" and "is this machine ready to run" at once, and those differ by
+  exactly the components the installer does not own.
+
 ## Checked and NOT broken, 2026-12-02 -- do not re-check these
 
 Recorded so the next clean-install attempt does not spend time on them:

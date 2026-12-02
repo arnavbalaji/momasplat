@@ -32,6 +32,17 @@ CONSTRAINTS = os.path.join(HERE, "env", "constraints.txt")
 # pin lets conda mix minors that each work alone and then disagree about where headers
 # live, which is how a clean install died on a missing <nv/target> that was installed.
 CUDA_SERIES = "12.4"
+
+# THE TWO THINGS report() CHECKS THAT install.py DOES NOT INSTALL, so they must not decide its
+# exit code. Measured 2026-12-02: a clean install that completed every step and passed all 19
+# other checks still ended in `exit 1`, because the build host had no GPU visible and Isaac is
+# installed separately exactly as the docs instruct. A successful install that reports failure
+# is worse than no exit code at all -- anything scripting it reads 1 and stops.
+# `--check` is a DIFFERENT question ("can I run the pipeline"), and there both still count.
+NOT_OURS = {
+    "CUDA visible": "a property of the machine, not something to install",
+    "omnigibson": "BEHAVIOR-1K's own setup.sh installs it; see the line below",
+}
 PIP = [sys.executable, "-m", "pip", "install", "-c", CONSTRAINTS]
 
 
@@ -547,7 +558,7 @@ def fetch_checkpoints(skip: bool) -> None:
             os.symlink(src, dst)
 
 
-def report(il: bool) -> int:
+def report(il: bool, after_install: bool = False) -> int:
     print(f"\nMoMaSplat install check  ({sys.executable})\n")
     bad = []
     missing_sub = check_submodules(il)
@@ -604,11 +615,19 @@ def report(il: bool) -> int:
         print(f"  [{'ok' if good else 'MISSING'}] {label}")
         if not good:
             bad.append((label, why))
-    if not bad:
-        print("\nEverything the pipeline imports is present.\n")
+    theirs = [b for b in bad if b[0] in NOT_OURS]
+    # Only what install.py INSTALLS may set its exit code; see NOT_OURS.
+    blocking = [b for b in bad if b[0] not in NOT_OURS] if after_install else bad
+    if after_install and theirs:
+        print(f"\n{len(theirs)} thing(s) install.py does not install:\n")
+        for label, why in theirs:
+            print(f"  {label}  -- {NOT_OURS[label]}\n      {why}\n")
+    if not blocking:
+        print("Everything install.py installs is present.\n" if after_install
+              else "\nEverything the pipeline imports is present.\n")
         return 0
-    print(f"\n{len(bad)} missing:\n")
-    for label, why in bad:
+    print(f"\n{len(blocking)} missing:\n")
+    for label, why in blocking:
         print(f"  {label}\n      {why}\n")
     print("Run `python install.py` to install, or see the Install page for the manual steps.\n")
     return 1
@@ -737,7 +756,7 @@ def main() -> int:
         print("\nNote: install the PATCHED third_party/imitation, never the GitHub URL -- "
               "pip freeze emits the upstream URL, and following it discards four modified "
               "files, one of which stops the trainer after its second optimisation step.\n")
-        return report(True)
+        return report(True, after_install=True)
 
     require_submodules()
 
@@ -942,7 +961,7 @@ def main() -> int:
     fetch_checkpoints(a.no_checkpoints)
 
     print("\n== checking ==")
-    return report(False)
+    return report(False, after_install=True)
 
 
 if __name__ == "__main__":

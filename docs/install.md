@@ -125,6 +125,12 @@ is needed for. The last check imports the pipeline's own entry points, which is 
 catches a repo that is present but not where a stage looks for it. A clean run prints
 *"Everything the pipeline imports is present."*
 
+`momasplat check` answers "can I run the pipeline", so it counts a missing GPU and a missing
+Isaac. The install itself does not: it ends by listing the same components, but **only what
+`install.py` installs sets its exit code**, with the two it does not install printed under
+*"things install.py does not install"*. So a complete install on a machine with no GPU visible,
+or one where you are installing Isaac separately as above, still exits 0.
+
 Then run one small thing end to end before trusting a batch — a few demos through `prep` and
 `segment`, and **look at the masks**.
 
