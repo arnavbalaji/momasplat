@@ -102,6 +102,11 @@ def find_conda() -> str | None:
 def checks(il: bool):
     if il:
         return [
+            ("pip", "import pip",
+             "a fresh `conda create ... python=3.10 -c conda-forge` installs python ALONE. "
+             "Everything is installed with `python -m pip`, and BEHAVIOR-1K's setup.sh calls a "
+             "bare `pip` that falls through to another environment's:  "
+             "conda install -c conda-forge pip setuptools -y"),
             ("torch 2.7.0", "import torch; assert torch.__version__.startswith('2.7')",
              "the training repo is pinned to 2.7.0; generation is held at 2.6.0 by Isaac, "
              "which is why these are two environments"),
@@ -111,6 +116,11 @@ def checks(il: bool):
              "requirements.txt pins 0.13.1, which this code no longer matches"),
         ]
     return [
+        ("pip", "import pip",
+         "a fresh `conda create ... python=3.10 -c conda-forge` installs python ALONE. "
+         "Everything is installed with `python -m pip`, and BEHAVIOR-1K's setup.sh calls a "
+         "bare `pip` that falls through to another environment's:  "
+         "conda install -c conda-forge pip setuptools -y"),
         ("torch 2.6.0+cu124", "import torch; assert torch.__version__.startswith('2.6')",
          "gsplat and Isaac are compiled against it; a newer torch breaks both silently"),
         ("CUDA visible", "import torch; assert torch.cuda.is_available()",
@@ -438,6 +448,25 @@ def main() -> int:
 
     if a.check:
         return report(a.il)
+
+    # ★★★ NO PIP IN A FRESH CONDA-FORGE ENV, AND THE DOCS WALKED READERS INTO IT.
+    #     `conda create -n <env> python=3.10 -c conda-forge` installs python AND NOTHING ELSE
+    #     -- no pip, no setuptools. Measured 2026-12-02 by building exactly the environment
+    #     docs/install.md prescribed: `conda list` showed one package. Everything below is
+    #     `python -m pip`, and BEHAVIOR-1K's setup.sh calls a BARE `pip`, which in such an env
+    #     resolves to whatever is on PATH -- usually the base environment's, so the packages
+    #     land in the WRONG environment with no error at all. Catch it here, where it is one
+    #     sentence rather than a silent mis-install.
+    if not ok("import pip"):
+        sys.exit(
+            "install.py: this interpreter has no pip.\n"
+            "  %s\n\n"
+            "  A fresh `conda create ... python=3.10 -c conda-forge` installs python alone.\n"
+            "  Add pip (and setuptools, which several builds below need):\n\n"
+            "      conda install -n %s -c conda-forge pip setuptools -y\n\n"
+            "  Do this BEFORE BEHAVIOR-1K's setup.sh: it calls a bare `pip`, which without one\n"
+            "  here falls through to another environment's and installs into that one.\n"
+            % (sys.executable, os.path.basename(sys.prefix)))
 
     if a.il:
         d = os.path.join(HERE, "third_party", "imitation")

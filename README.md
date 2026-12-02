@@ -26,7 +26,7 @@ export PATH="$PWD/bin:$PATH"
 BEHAVIOR-1K's own script and the rest with `install.py`:
 
 ```bash
-conda create -n momasplat_gen python=3.10 -c conda-forge -y && conda activate momasplat_gen
+conda create -n momasplat_gen python=3.10 pip setuptools -c conda-forge -y && conda activate momasplat_gen
 (cd third_party/BEHAVIOR-1K && ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4)
 
 python install.py --dry-run      # every command, run none of them

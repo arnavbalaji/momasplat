@@ -11,6 +11,17 @@ somewhere unrelated, so the symptom you see is often not where the problem is.
 
 ## Installing
 
+**`No module named pip`, or packages land in the wrong environment.**
+`conda create -n <env> python=3.10 -c conda-forge` installs python and nothing else. Add them:
+
+```bash
+conda install -n momasplat_gen -c conda-forge pip setuptools -y
+```
+
+BEHAVIOR-1K's setup script calls a bare `pip`, so without one in the environment it uses
+another environment's and installs there with no error. `install.py --check` reports this as
+its first line.
+
 **`momasplat: cannot find conda`.**
 Activate the environment and run it again — that path needs no conda at all:
 

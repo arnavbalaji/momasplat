@@ -42,13 +42,19 @@ Isaac Sim and OmniGibson own their own install, and BEHAVIOR-1K's own script doe
 environment yourself so it has the name the rest of this uses, then let that script fill it:
 
 ```bash
-conda create -n momasplat_gen python=3.10 -c conda-forge -y
+conda create -n momasplat_gen python=3.10 pip setuptools -c conda-forge -y
 conda activate momasplat_gen
 
 cd third_party/BEHAVIOR-1K
 ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4
 cd ../..
 ```
+
+!!! warning "`pip` is not optional on that line"
+    `conda create ... python=3.10 -c conda-forge` installs **python and nothing else**. The
+    setup script below calls a bare `pip`, which then resolves to another environment's and
+    installs there — silently, with no error. `install.py` refuses an interpreter without pip,
+    but by then the damage is done, so put it on the create line.
 
 `--bddl` is not optional — `--omnigibson` refuses without it. `--dataset` is what downloads the
 Tiago robot assets, which generation renders. The script installs `torch==2.6.0+cu124`, which is
