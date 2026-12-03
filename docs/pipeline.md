@@ -21,6 +21,22 @@ momasplat reconstruct --domain <config> --step object    # object reconstruction
 `--step all` runs them in order, stopping at the mask check. `--force` clears a stage's outputs
 before re-running it.
 
+!!! tip "Answer the object question before paying for the splat"
+    The scene step is COLMAP **then** a Gaussian splat, and the splat is nearly all of the time —
+    hours, and about a day on a large capture. But the object stage's alignment needs only the
+    COLMAP **model**, not the trained splat. So if what you want to know is whether your object
+    reconstruction will come out, stop in between:
+
+    ```yaml
+    scene:
+      skip: "gsplat,interpolation"   # COLMAP only
+    ```
+
+    Run `--step scene`, then `scene-up` and `--step object`, and look at the placement overlay.
+    Delete that line and re-run `--step scene` to train the splat — it reuses the COLMAP model
+    rather than rebuilding it. Generally: when a stage has a cheap half that decides whether the
+    expensive half is worth running, find the flag that stops in between.
+
 !!! warning "Two that are easy to miss"
     **`--step segment` stops on purpose.** Everything downstream inherits those masks, so look
     at them before running `track`.

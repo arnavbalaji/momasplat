@@ -262,3 +262,20 @@ python -m pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124 \
 Safe to do after Isaac is installed: `omnigibson` still imports afterwards, and `cuda` comes
 back True. `install.py` refuses to build anything against the wrong torch, so you will see this
 named rather than a compile error twenty minutes later.
+
+## `--step segment` says the weights are not in this checkout
+
+```
+[momasplat] THE SEGMENTATION WEIGHTS ARE NOT IN THIS CHECKOUT ...
+```
+
+The SAM-2 and GroundingDINO weights (~2.5 GB) live under `third_party/`, so they belong to the
+**checkout**, not to the conda environment. A second clone, or a clone you have not run
+`install.py` in, has a working environment and no weights — and the segmentation script loads
+`checkpoints/sam2.1_hiera_large.pt` by a path relative to `third_party/Grounded-SAM-2`, so it
+would otherwise fail inside its own stage log while the CLI printed only `FAILED rc=1`.
+
+```bash
+python install.py          # fetches them; --no-checkpoints is what skips them
+momasplat check            # lists these and everything else
+```
