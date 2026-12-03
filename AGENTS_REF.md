@@ -1154,6 +1154,13 @@ Recorded so the next clean-install attempt does not spend time on them:
   gated on `TIAGO_MOMASPLAT_USD`, which nothing in the release sets. So a reader who never applies
   it behaves identically, and `notes/modifications.md` documents `git apply` for anyone who wants
   it. ⇒ No load-bearing fix is stranded in a patch file.
+- **The documented two-step order is internally consistent, read out of BEHAVIOR-1K's own
+  `setup.sh` at the pinned commit.** It installs `torch==2.6.0 torchvision==0.21.0` from the
+  `cu124` index and, just above that, `pip install "numpy<2" "setuptools<=79"`. So BOTH of the
+  versions `env/constraints.txt` pins come from Isaac's own installer, which is why the
+  constraint never fights it and why `numpy<2` is the right pin rather than a preference of ours.
+  All four flags the docs tell the reader to pass (`--omnigibson --bddl --dataset
+  --cuda-version 12.4`) are real case branches in that script, and 12.4 is its own default.
 - **`install.py`'s new core-dependency step is a no-op on the documented Isaac-first order.**
   `pip install --dry-run -c env/constraints.txt numpy<2 h5py hydra-core omegaconf wandb` in
   `momasplat_gen` (which has omnigibson) resolves with rc=0 and NOTHING to install -- numpy

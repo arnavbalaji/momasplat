@@ -84,12 +84,24 @@ def resolve_root(cfg: dict) -> dict:
       with no warning, because `${root}` expanded happily to the config's own value. Same
       reasoning as find_conda living here: one implementation, two entry points.
     """
-    cfg["root"] = os.environ.get("MOMASPLAT_ROOT") or cfg["root"]
+    from_env = os.environ.get("MOMASPLAT_ROOT")
+    shipped = cfg["root"]
+    cfg["root"] = from_env or shipped
     if not os.path.isdir(cfg["root"]):
+        # ★ SAY WHOSE PATH IT IS. Every shipped config carries `root: /data-local/arnavb21`,
+        #   the machine this was built on, so a reader who has not set MOMASPLAT_ROOT is told
+        #   that a stranger's directory is missing and has no way to know it came from us
+        #   rather than from something they did.
+        whose = ("" if from_env else
+                 "\n  That is the value this config SHIPPED with -- the machine this was built\n"
+                 "  on, not yours. Nothing is wrong with your checkout.")
+        how = ("  You set MOMASPLAT_ROOT; point it somewhere that exists:"
+               if from_env else
+               "  Point it at yours with:")
         raise SystemExit(
-            f"momasplat: the data root {cfg['root']!r} does not exist.\n"
+            f"momasplat: the data root {cfg['root']!r} does not exist.{whose}\n"
             "  This is where captures and runs live; it is machine-specific and every config\n"
-            "  inherits it. Point it at yours with:\n"
+            f"  inherits it.\n{how}\n"
             "      export MOMASPLAT_ROOT=/path/to/your/data\n"
             "  or edit `root:` in the config you are running.")
     return cfg
