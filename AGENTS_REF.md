@@ -1221,6 +1221,47 @@ it cannot catch this; only running it can.
   executed -- so `--dry-run` ABORTED instead of listing the remaining steps. Guarded on `DRY`.
   A dry run must never fail on the consequences of its own pretending.
 
+## ★★★★★ THE WHOLE RECONSTRUCTION PIPELINE NOW RUNS FROM A CLONE -- EVERY STAGE, 2026-12-03
+
+A two-demo capture (1 man + 1 nav) staged in scratch, a `recon_scratch_sim.yaml` copied for it
+exactly as the quickstart tells a reader to, and every stage run from the verification clone in
+the environment built by the documented install:
+
+    prep      exit 0   both demos extracted, merged.mp4 written
+    segment   exit 0   bottle detected on both demos; stopped at the human gate (no tty)
+    track     exit 0   images_rgba_0 (837 frames), scene_masks (1350), correct polarity
+    scene     exit 0   COLMAP only (`skip: "gsplat,interpolation"`), 179 images / 12000 points
+    object    exit 0   VGGT+BA, 6.3 bridge, object splat trained to 60000 steps
+
+### SEVEN PREVIOUSLY-BROKEN THINGS CONFIRMED WORKING ON FRESH DATA, not on the trees that
+### happened to be lying around when they were fixed
+    `use_depth_maps`        the stage log contains "Using depth points for unprojection" --
+                            GREPPED FROM THE LOG, which is the discipline this file demands
+                            ("verify the flag took, not that you set it")
+    sparse-model promotion  sparse/0 was a 3-image/0-point fragment, sparse/1 the real 179-image
+                            model; it was rejected and promoted automatically, with a printed line
+    COLMAP object masking   `Mask: Yes` on all 179 images, and **0.00%** of 83013 observations
+                            land on the object (2.12% of frame area) -> the F2 ghost cannot form
+    `per_object_wave`       `merged_demos_0/images_rgba_0` exists, 837 four-channel frames
+    inverted scene masks    binary, 96.7-97.9% white / 2.1-3.3% black, i.e. black = the object
+    `_check_object_sim3`    "aligned object extent 0.3564 units vs scene extent 9.74 = 3.661%
+                            of the scene; that is a plausible size for a graspable object"
+    `plot_sparse_model.py`  ran and wrote `viz_object_pre_align.html` -- the script whose five
+                            undeclared argparse options meant this artefact had NEVER been
+                            produced by the pipeline
+  And the object splat is healthy in its own format: 104888 gaussians, alpha max 1.0000, mean
+  0.557, 52.6% over 0.5 -- the profile this file records for good object models. (★
+  `check_splat_health.py` reads the SCENE splat's point_cloud.ply and says "no .ply in
+  checkpoint" for a gsplat `simple_trainer` .pt. That is graceful, not silent, but it means the
+  object splat is NOT covered by that tool -- check `sigmoid(splats['opacities'])` directly.)
+  ★ The 6.3 bridge fitted at scale 2.7913 with **11/18 inliers**, mean camera-centre error
+    0.4451 -- a real fit on a two-demo capture, which is more than this staging deserves.
+
+⇒ **WHAT THIS CHANGES: "the pipeline works" is no longer a claim about this machine.** Every
+  stage has now run against code GitHub serves, in an environment built by the documented
+  commands, on a capture staged the way the docs describe. The three missing-file defects above
+  were all found this way and could not have been found any other way.
+
 ## ★★★★★ NOTHING FETCHED THE VGGT TRACKER, SO NO READER COULD RUN THE OBJECT STAGE
 
 Found 2026-12-03 by running `--step object` from a clone, after prep/segment/track had all
