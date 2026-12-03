@@ -1389,6 +1389,25 @@ Recorded so the next clean-install attempt does not spend time on them:
   gated on `TIAGO_MOMASPLAT_USD`, which nothing in the release sets. So a reader who never applies
   it behaves identically, and `notes/modifications.md` documents `git apply` for anyone who wants
   it. ⇒ No load-bearing fix is stranded in a patch file.
+- **`--step prep` RUNS from a clone in a reader's environment, and the colour chain is intact.**
+  Staged a two-demo capture (1 man + 1 nav, both schemas in `metadata.json`), copied
+  `recon_scratch_sim.yaml` for it exactly as the quickstart tells a reader to, and ran
+  `reconstruct --domain preptest --step prep` from the verification clone with the Isaac env:
+  **exit 0**, `il_frames_padded/` for both demos, `merged.mp4` 33.6 MB. Then the BGR check this
+  file demands, every hop, direct vs R<->B swapped:
+
+        h5 frame 0 -> extracted PNG      direct **0.00**   swapped 41.75
+        extracted PNG -> merged.mp4      direct **3.15**   swapped 42.74   (3.15 is h264 noise)
+        extracted PNG -> processed/videos direct 3.15      swapped 42.74
+
+  So the 2026-10-21 `_write_video` defect -- which cost a scene-splat retrain -- stays fixed in
+  a fresh prep, and `source_bgr=0` is doing the right thing for sim. The method is the reusable
+  part, not the script (40 lines of h5py + cv2): **compare each hop BOTH ways, because a hop that
+  matches only under the swap hypothesis is the tell** -- an absolute difference alone cannot
+  tell a swap from compression noise.
+- **`momasplat video` exports h264, not mp4v.** All six episodes of `real_scratch_demo_59`
+  exported from the clone come out `h264 / 1920x1080 / yuv420p` with no text burned in, so the
+  green-screen trap (mp4v) is not in the shipped path.
 - **The ffmpeg check now ENCODES rather than asking for a version.** `ffmpeg -version` proves the
   binary starts; what prep needs is an h264 mp4 (`merged.mp4`, which the scene stage then
   REQUIRES), and this project has already lost that once -- a GLIBC-broken ffmpeg meant
