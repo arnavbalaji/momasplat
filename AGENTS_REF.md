@@ -1405,6 +1405,26 @@ Recorded so the next clean-install attempt does not spend time on them:
     - the inverted `scene_masks` (1350 frames) are binary at **96.7-97.9% white / 2.1-3.3%
       black**, i.e. black = the object, matching the figures recorded for the F2 fix. ★ POLARITY
       IS THE HALF THAT CANNOT BE CHECKED BY READING, and it is right.
+- **THE SCENE COLMAP HALF RUNS FROM A CLONE, AND THREE FIXES ARE VISIBLY WORKING ON FRESH DATA.**
+  `--step scene` with `scene.skip: "gsplat,interpolation"` (the two-phase trick this file
+  prescribes -- COLMAP is the half that decides whether the expensive half is worth running):
+    - **the mask symlink farm**: `1350 symlinks -> scene_masks`, and the extractor logged
+      `Mask: Yes` for all 179 registered images.
+    - **sparse-model promotion fired exactly as designed**: `sparse/0: 3 images, 0 points3D`,
+      `sparse/1: 179 images, 12000 points3D`, `sparse/0 moved to 0_rejected`,
+      `sparse/0 -> sparse/1`. That is the defect that once handed WildGaussians a 4-point
+      fragment and died inside `compute_3D_filter` with an error naming neither COLMAP nor the
+      model.
+    - `scene_poses_full_demo_200.npz`, 205 frames / 79 registered.
+  ★★★★★ **AND THE F2 GHOST-BOTTLE FIX IS CONFIRMED BY THE SAME MEASUREMENT THAT FOUND IT.**
+    Projecting the new model's triangulated observations into 80 registered images and counting
+    how many land where `scene_masks` is BLACK:
+          observations 83013   landing ON the object **0.00%**   object share of frame 2.12%
+          -> over-representation **0.0x**
+    against the **12.98% on ~3.4% of area = 3.8x** that proved the bug in the first place. So
+    COLMAP seeds NO features on the object, no Gaussians are initialised there, and the ghost
+    cannot form. Previously this was only ever verified on the trees that happened to be built
+    at the time; it is now verified on a fresh capture, from a clone, end to end.
 - **The scene step's camera is correct for a freshly-derived capture config, checked without
   running it.** `R._env(cfg)` for the staged capture gives
   `COLMAP_CAM_PARAMS=1554.6557812894976, ...` from the config's own `intrinsics` block -- not the
