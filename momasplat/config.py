@@ -66,8 +66,21 @@ def env_name() -> str:
       `env_name`, `ik_conda_env` and `gsplat_env` were the literal string in the YAML, so
       every stage would have run `conda run -n momasplat_gen` against an env that does not
       exist. The configs now say `${env}` and this is what fills it.
+
+    ★ AND IT MUST AGREE WITH `bin/momasplat`, WHICH NOW USES THE ACTIVE ENVIRONMENT.
+      That wrapper was changed 2026-12-03 to run in an active env whose name is not
+      `momasplat_gen` (it silently switched before), so returning the literal name here would
+      split the two apart: the CLI would run in `myenv` and every stage it shells out to would
+      run `conda run -n momasplat_gen`, which on that machine does not exist. The interpreter
+      is necessarily a pipeline environment by the time this is called -- the CLI's own imports
+      came from it -- so it is the right answer when nothing more specific is given.
     """
-    return os.environ.get("MOMASPLAT_ENV") or "momasplat_gen"
+    from_env = os.environ.get("MOMASPLAT_ENV")
+    if from_env:
+        return from_env
+    if os.path.isdir(os.path.join(sys.prefix, "conda-meta")):
+        return os.path.basename(sys.prefix.rstrip(os.sep))
+    return "momasplat_gen"
 
 
 def resolve_root(cfg: dict) -> dict:

@@ -1110,6 +1110,25 @@ real_scratch --demo demo_59` in that environment gives median IoU **0.824** and 
   env which already had torch 2.6.0+cu124, which is precisely why it could never have caught the
   wrong-torch defect.
 
+## The wrapper fix split the CLI and its stages apart, until `env_name()` matched it
+
+`bin/momasplat` was changed 2026-12-03 to run in an ACTIVE environment whose name is not
+`momasplat_gen` (before, it silently switched to that one). But `config.env_name()` -- which
+fills `${env}` in every recon config and so decides the `conda run -n <env>` each stage shells
+out to -- still returned the literal `"momasplat_gen"`. On a machine where the reader named their
+environment `myenv`, the CLI would run in `myenv` and every stage would try to run in an
+environment that does not exist.
+⇒ FIXED: `env_name()` returns `$MOMASPLAT_ENV`, else the environment the interpreter is actually
+  in (`basename(sys.prefix)` when it has a `conda-meta`), else `momasplat_gen`. The interpreter
+  is necessarily a pipeline environment by then -- the CLI's own imports came from it.
+⇒ CALIBRATED: run from `momasplat_gen` it still returns `momasplat_gen`, so the documented setup
+  is unchanged; from `momasplat_isaac_test` and `momasplat_clean_test` it returns each of those;
+  `MOMASPLAT_ENV=x` wins everywhere. 12 configs still load.
+★ **THE LESSON IS ABOUT MY OWN FIX, NOT THE ORIGINAL CODE: CHANGING WHERE ONE ENTRY POINT RUNS
+  MEANS FINDING EVERY OTHER PLACE THAT ANSWERS THE SAME QUESTION.** `env_name()` already carried
+  a note about `MOMASPLAT_ENV` being honoured "by `bin/momasplat` and by nothing else" -- the
+  same split, one layer along, and I reintroduced it from the other side.
+
 ## ★★★★★ AND MY OWN CPATH FIX THEN BROKE THE BUILD IN AN ISAAC ENVIRONMENT
 
 Found 2026-12-03, immediately after the torch fix above, by running `install.py` on the env that
