@@ -371,6 +371,34 @@ def _stamp_tree(cfg: dict) -> None:
         print(f"[momasplat] could not stamp {out}: {e}")
 
 
+def _check_object_weights() -> str:
+    """The VGGT tracker checkpoint the object stage's bundle adjustment loads.
+
+    ★ SAME SHAPE AS THE SEGMENTATION WEIGHTS, FOUND THE SAME WAY (2026-12-03, running
+      `--step object` from a clone): `Fastvggt/eval/eval_custom_colmap.py` runs with
+      third_party/Fastvggt as its cwd and loads `ckpt/model_tracker_fixed_e20.pt` by RELATIVE
+      path. It is 4.7 GB, so no repository carries it -- and until that day nothing fetched it
+      either, so it existed ONLY in a sibling checkout outside the release. Every object
+      reconstruction here worked and no reader could run one.
+    """
+    rel = os.path.join("third_party", "Fastvggt", "ckpt", "model_tracker_fixed_e20.pt")
+    full = os.path.join(HERE, rel)
+    try:
+        if os.path.getsize(full) > 1000 * 1024 * 1024:
+            return ""
+    except OSError:
+        pass
+    return ("[momasplat] THE VGGT TRACKER CHECKPOINT IS NOT IN THIS CHECKOUT, so the bundle\n"
+            "            adjustment would fail after the frame filter has already run:\n"
+            "              %s\n" % rel
+            + "            It is 4.7 GB and lives under third_party/, i.e. PER CHECKOUT.\n"
+              "                python install.py\n"
+              "            or fetch it directly (the URL is Fastvggt's own README):\n"
+              "                curl -L -C - -o %s \\\n"
+              "                    https://huggingface.co/facebook/VGGT_tracker_fixed/"
+              "resolve/main/model_tracker_fixed_e20.pt\n" % rel)
+
+
 def _check_segment_weights() -> str:
     """The SAM-2 / GroundingDINO weights the segmentation stage loads, or an explanation.
 
@@ -762,6 +790,12 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
             _clear(cfg, s)
         if s in ("segment", "track"):
             problem = _check_segment_weights()
+            if problem:
+                print(problem)
+                if not dry:
+                    return 2
+        if s == "object":
+            problem = _check_object_weights()
             if problem:
                 print(problem)
                 if not dry:

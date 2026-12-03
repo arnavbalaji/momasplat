@@ -207,9 +207,10 @@ def checks(il: bool):
         ("lightglue", "import lightglue",
          "imported by vggt/dependency/vggsfm_utils.py, so the object stage dies without it -- "
          "after the frame filter has already run"),
-        ("SAM-2 / GroundingDINO weights", None,
-         "the segmentation stage. They are not in any repository and nothing else fetches "
-         "them, so without them the install looks complete and segmentation fails at runtime"),
+        ("model weights (SAM-2, GroundingDINO, VGGT tracker)", None,
+         "the segmentation stage and the object stage. None of them is in any repository -- "
+         "the VGGT tracker alone is 4.7 GB -- and nothing else fetches them, so without them "
+         "the install looks complete and a stage fails at runtime, hours in"),
         ("pipeline imports", None,
          "the pipeline's own entry points. This is the check that catches a LAYOUT problem "
          "rather than a missing package -- a repo that is present but not where a stage looks "
@@ -249,7 +250,20 @@ WEIGHTS = [
                  "sam2.1_hiera_large.pt"),
     os.path.join(HERE, "third_party", "Grounded-SAM-2", "gdino_checkpoints",
                  "groundingdino_swint_ogc.pth"),
+    # ★★★★★ THE OBJECT STAGE'S TRACKER, AND NOTHING FETCHED IT UNTIL 2026-12-03. Fastvggt's
+    #   eval/eval_custom_colmap.py runs with third_party/Fastvggt as its cwd and loads
+    #   `ckpt/model_tracker_fixed_e20.pt` by RELATIVE path. It is 4.7 GB, so it is in no
+    #   repository -- and it was present only in a SIBLING checkout outside the release, which
+    #   is why every object reconstruction here worked and no reader could run one at all.
+    #   Found by running `--step object` from a clone: FileNotFoundError, after filter_frames
+    #   had already selected its frames.
+    os.path.join(HERE, "third_party", "Fastvggt", "ckpt", "model_tracker_fixed_e20.pt"),
 ]
+
+# Fastvggt's own README names this URL, and an unauthenticated range request answers 206 with
+# x-linked-size 5026885758 -- the exact size of the copy this pipeline has been using.
+VGGT_TRACKER_URL = ("https://huggingface.co/facebook/VGGT_tracker_fixed/resolve/main/"
+                    "model_tracker_fixed_e20.pt")
 
 
 def _big(path, mb=10) -> bool:
@@ -542,9 +556,10 @@ def apply_upstream_patches() -> None:
 def fetch_checkpoints(skip: bool) -> None:
     """Download the SAM-2 and GroundingDINO weights.
 
-    These are not in any repository -- they are hundreds of megabytes each -- and nothing else
-    fetches them. Without them the install completes and then SEGMENTATION fails at runtime,
-    which is a long way from here. About 2.5 GB in total.
+    These are not in any repository -- they are hundreds of megabytes each, and the VGGT
+    tracker is 4.7 GB -- and nothing else fetches them. Without them the install completes and
+    then SEGMENTATION or the OBJECT stage fails at runtime, which is a long way from here.
+    About 7.5 GB in total.
     """
     jobs = [
         (os.path.join(HERE, "third_party", "sam2-momasplat", "checkpoints"), "*.pt", "SAM-2"),
@@ -574,6 +589,24 @@ def fetch_checkpoints(skip: bool) -> None:
     # `checkpoints/sam2.1_hiera_large.pt` there, so link rather than download the same 900 MB
     # twice. This is load-bearing: without it GroundingDINO detection fails at runtime, which
     # is the first stage after a two-hour prep.
+    # The VGGT tracker: a plain URL rather than a vendored download script, because Fastvggt
+    # ships none -- its README just gives the wget line.
+    trk = os.path.join(HERE, "third_party", "Fastvggt", "ckpt", "model_tracker_fixed_e20.pt")
+    if _big(trk, mb=1000):
+        print("  VGGT tracker: already downloaded")
+    elif skip:
+        print("  VGGT tracker: SKIPPED -- the OBJECT stage cannot run without it:\n"
+              "      curl -L -o %s \\\n          %s" % (trk, VGGT_TRACKER_URL))
+    else:
+        print("  VGGT tracker: downloading 4.7 GB (the object stage's bundle adjustment)")
+        if not os.path.isdir(os.path.dirname(trk)):
+            os.makedirs(os.path.dirname(trk))
+        run(["curl", "-L", "--fail", "--retry", "3", "-C", "-", "-o", trk, VGGT_TRACKER_URL],
+            must=False)
+        if not _big(trk, mb=1000):
+            print("  ! VGGT tracker: download did not complete. The object stage needs it:\n"
+                  "      curl -L -C - -o %s \\\n          %s" % (trk, VGGT_TRACKER_URL))
+
     link_dir = os.path.join(HERE, "third_party", "Grounded-SAM-2", "checkpoints")
     src = os.path.join(HERE, "third_party", "sam2-momasplat", "checkpoints",
                        "sam2.1_hiera_large.pt")
@@ -685,7 +718,7 @@ def report(il: bool, after_install: bool = False) -> int:
                            "a torch CUDA extension cannot compile. That header is cuda-cccl's; "
                            "pin it to the toolkit's minor (cuda-cccl=12.4) or add "
                            "$CUDA_HOME/targets/x86_64-linux/include to CPATH.")
-        elif label.startswith("SAM-2 /"):
+        elif label.startswith("model weights"):
             miss = [p for p in WEIGHTS if not _big(p)]
             good = not miss
             if miss:
@@ -799,7 +832,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", dest="dry_run",
                     help="print every command without running any of them")
     ap.add_argument("--no-checkpoints", action="store_true", dest="no_checkpoints",
-                    help="do not download the SAM-2 / GroundingDINO weights (~2.5 GB)")
+                    help="do not download the model weights (~7.5 GB)")
     ap.add_argument("--rebuild", action="store_true",
                     help="recompile the CUDA extensions even if they already import")
     ap.add_argument("--il", action="store_true",

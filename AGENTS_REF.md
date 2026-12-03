@@ -1221,6 +1221,40 @@ it cannot catch this; only running it can.
   executed -- so `--dry-run` ABORTED instead of listing the remaining steps. Guarded on `DRY`.
   A dry run must never fail on the consequences of its own pretending.
 
+## ★★★★★ NOTHING FETCHED THE VGGT TRACKER, SO NO READER COULD RUN THE OBJECT STAGE
+
+Found 2026-12-03 by running `--step object` from a clone, after prep/segment/track had all
+succeeded there. `Fastvggt/eval/eval_custom_colmap.py` runs with `third_party/Fastvggt` as its
+cwd and does
+
+    ckpt = torch.load(args.ckpt_path)        # default: ./ckpt/model_tracker_fixed_e20.pt
+
+and the stage died on `FileNotFoundError: 'ckpt/model_tracker_fixed_e20.pt'` -- **after
+filter_frames had already selected its 54 frames**, with the CLI printing only
+`step object FAILED rc=1`.
+
+- The file is **4.7 GB**, so no repository carries it, `install.py` never fetched it, and
+  `--check` never looked for it. It existed on this machine ONLY in
+  `/data-local/arnavb21/Fastvggt` -- a SIBLING checkout outside the release. **Even
+  `momasplat-release/third_party/Fastvggt` has no `ckpt/` directory at all**, so every object
+  reconstruction this project has ever run used the sibling, and a reader could not run one.
+  Same shape as `gsplat` and `detect_outliers.py`: the environment and the siblings carried what
+  the release did not.
+- THE SOURCE IS IN FASTVGGT'S OWN README:
+  `https://huggingface.co/facebook/VGGT_tracker_fixed/resolve/main/model_tracker_fixed_e20.pt`.
+  VERIFIED UNAUTHENTICATED, which is the reader's view: a range request answers **206** with
+  `x-linked-size: 5026885758` -- byte-for-byte the size of the copy this pipeline has been using.
+- ⇒ FIXED THREE WAYS: `install.py` downloads it (`curl -C -`, resumable); it is in `WEIGHTS`, so
+  `--check` reports it and NAMES the missing path; and `--step object` pre-flights it and refuses
+  with rc=2 rather than dying after the frame filter. The check's label is now "model weights
+  (SAM-2, GroundingDINO, VGGT tracker)" and `--no-checkpoints` says ~7.5 GB, not ~2.5 GB.
+- CALIBRATED: a clone without it refuses, naming the file and both ways to get it; the check
+  lists it under `missing:`.
+★ **AND THE PATTERN IS NOW THREE FOR THREE: EVERY STAGE THAT LOADS SOMETHING BY A PATH RELATIVE
+  TO ITS OWN REPO HAS HAD A FILE MISSING FROM THE RELEASE.** segment (`checkpoints/...`), object
+  (`ckpt/...`), and the scene interpolation (`detect_outliers`). ⇒ When a stage `cd`s into a
+  vendored repo, ask what it opens relative to there, and whether a CLONE has it.
+
 ## The scene stage's last step died in a clone, and the cause was an UNTRACKED file
 
 Found 2026-12-03, and it is the most expensive shape a release bug can have: it fails at the END
