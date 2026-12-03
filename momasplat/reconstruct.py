@@ -371,6 +371,49 @@ def _stamp_tree(cfg: dict) -> None:
         print(f"[momasplat] could not stamp {out}: {e}")
 
 
+def _check_segment_weights() -> str:
+    """The SAM-2 / GroundingDINO weights the segmentation stage loads, or an explanation.
+
+    ★ WHY THIS IS A PRE-FLIGHT. `grounded_sam2_local_multiclass.py` runs with
+      third_party/Grounded-SAM-2 as its working directory and loads
+      `checkpoints/sam2.1_hiera_large.pt` by RELATIVE path. With the weights absent the stage
+      dies on `FileNotFoundError: checkpoints/sam2.1_hiera_large.pt` inside
+      scene_logs/segmentation/00_gsam_extraction.log, while the CLI prints only
+      "step segment FAILED rc=1" -- so the reader has to find a stage log to learn that a
+      2.5 GB download is missing. Measured 2026-12-03 by running the stage from a second
+      checkout that install.py had never been run in.
+    ★ AND THE WEIGHTS ARE PER-CHECKOUT, NOT PER-ENVIRONMENT: they live under third_party/, so a
+      working environment plus a fresh clone is exactly this failure.
+    The same three files are install.py's WEIGHTS list; `momasplat check` is the authority, and
+    this is here so the expensive stage refuses early rather than after it has started.
+    """
+    need = [
+        os.path.join("third_party", "Grounded-SAM-2", "checkpoints", "sam2.1_hiera_large.pt"),
+        os.path.join("third_party", "Grounded-SAM-2", "gdino_checkpoints",
+                     "groundingdino_swint_ogc.pth"),
+        os.path.join("third_party", "sam2-momasplat", "checkpoints", "sam2.1_hiera_large.pt"),
+    ]
+    missing = []
+    for rel in need:
+        full = os.path.join(HERE, rel)
+        try:
+            # A DANGLING SYMLINK globs as a file and raises on stat, and the repos ship small
+            # placeholder files, so size is the test rather than existence.
+            if os.path.getsize(full) < 10 * 1024 * 1024:
+                missing.append(rel)
+        except OSError:
+            missing.append(rel)
+    if not missing:
+        return ""
+    return ("[momasplat] THE SEGMENTATION WEIGHTS ARE NOT IN THIS CHECKOUT, so the stage\n"
+            "            would fail on a FileNotFoundError inside its own log:\n"
+            + "".join("              %s\n" % m for m in missing)
+            + "            They are ~2.5 GB and live under third_party/, i.e. PER CHECKOUT --\n"
+              "            a working environment does not carry them. Fetch them with:\n"
+              "                python install.py\n"
+              "            `momasplat check` lists these and everything else.\n")
+
+
 def _check_prep_inputs(raw: str) -> str | None:
     """Explain why `raw` cannot be prepped, or None if it can.
 
@@ -717,6 +760,12 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
     for s in steps:
         if force and not dry:
             _clear(cfg, s)
+        if s in ("segment", "track"):
+            problem = _check_segment_weights()
+            if problem:
+                print(problem)
+                if not dry:
+                    return 2
         if s == "object" and not dry:
             _write_intrinsics(cfg)
         if s == "scene" and not dry:

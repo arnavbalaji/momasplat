@@ -1389,6 +1389,18 @@ Recorded so the next clean-install attempt does not spend time on them:
   gated on `TIAGO_MOMASPLAT_USD`, which nothing in the release sets. So a reader who never applies
   it behaves identically, and `notes/modifications.md` documents `git apply` for anyone who wants
   it. ⇒ No load-bearing fix is stranded in a patch file.
+- **The segmentation weights are PER CHECKOUT, and the stage used to say so only in its own log.**
+  Found 2026-12-03 by running `--step segment` from a second clone that `install.py` had never
+  been run in: `grounded_sam2_local_multiclass.py` runs with `third_party/Grounded-SAM-2` as its
+  cwd and loads `checkpoints/sam2.1_hiera_large.pt` by RELATIVE path, so it died on
+  `FileNotFoundError` inside `scene_logs/segmentation/00_gsam_extraction.log` while the CLI
+  printed only `step segment FAILED rc=1`. The weights live under `third_party/`, so **a working
+  environment plus a fresh clone is exactly this failure** -- which is easy to walk into, since
+  everything else about that clone works.
+  ⇒ `_check_segment_weights()` now pre-flights the same three files `install.py`'s WEIGHTS names,
+    for `--step segment` and `--step track`, and refuses with rc=2 naming each missing file and
+    the fix. CALIBRATED: the un-installed clone refuses and names all three; the installed clone
+    does not fire and proceeds to the stage command.
 - **`--step prep` RUNS from a clone in a reader's environment, and the colour chain is intact.**
   Staged a two-demo capture (1 man + 1 nav, both schemas in `metadata.json`), copied
   `recon_scratch_sim.yaml` for it exactly as the quickstart tells a reader to, and ran
