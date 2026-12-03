@@ -1042,6 +1042,50 @@ level, so it is not optional even though `MOMASPLAT_WANDB` controls whether it *
 ★ **A SINGLE "pipeline imports" CHECK ONLY EVER NAMES THE FIRST MISSING MODULE.** Each clean-install
 round surfaced exactly one more. Expect to iterate rather than to fix it once.
 
+## Four submodules are pinned to commits that exist only on this machine
+
+Measured 2026-12-02, `git submodule foreach` comparing each gitlink SHA against
+`git branch -r --contains`:
+
+    third_party/3dmoma-action-generation   2 unpushed   PINNED SHA ON NO REMOTE BRANCH
+    third_party/object-gsplat             1 unpushed   PINNED SHA ON NO REMOTE BRANCH
+    third_party/pipeline-momasplat        2 unpushed   PINNED SHA ON NO REMOTE BRANCH
+    third_party/sam2-momasplat            1 unpushed   PINNED SHA ON NO REMOTE BRANCH
+    the other eight                       0 unpushed   pinned SHA on a remote branch
+
+⇒ **UNTIL THOSE FOUR ARE PUSHED, A READER'S FIRST DOCUMENTED COMMAND FAILS** --
+`git clone --recurse-submodules` dies with "Server does not allow request for unadvertised
+object", naming a SHA, which reads as repository corruption rather than as a missing push.
+⇒ AND IT IS WHY THE PUSH ORDER IS SUBMODULES FIRST, PARENT SECOND. Pushing the parent first
+publishes gitlinks pointing at objects nobody can fetch, so the window where a clone is broken is
+however long the second push takes.
+
+## The policy-learning env spec needed Anaconda's ToS, and our machine had accepted it in June
+
+`env/environment-il.yml` is the ONE conda spec this release ships as a recipe -- `install.py --il`
+refuses without torch and points the reader straight at it -- and `conda env export` had written
+it with `channels: [defaults]` plus 34 exact `defaults` builds.
+
+- **Anaconda's `defaults` channel now requires accepting its Terms of Service.** conda >= 25 with
+  `conda-anaconda-tos` installed PROMPTS for it; non-interactively (CI, or the detached installs
+  this project always uses) it fails outright with `CondaToSNonInteractiveError`.
+- ★ **IT SOLVED HERE, AND ONLY BECAUSE OF LOCAL STATE MONTHS OLD.** `conda env create --dry-run`
+  resolved every package from `defaults` without complaint, because `~/.conda/tos` holds two
+  acceptance records dated 2026-06-25. So the requirement was invisible from this machine and
+  would have hit the reader on their first command. ⇒ **A SPEC THAT SOLVES ON THE MACHINE THAT
+  WROTE IT HAS NOT BEEN TESTED.** Check what local state it is leaning on -- an accepted ToS, a
+  cached package, a `.condarc` channel -- before calling a recipe portable.
+- ★ **AND THE 34 PINS WERE python's OWN RUNTIME.** The whole conda half resolved to nothing but
+  python 3.10, pip, setuptools and the libraries python pulls in by itself: `libuuid`, `ncurses`,
+  `xorg-libx11`, `tk`. Everything that matters -- torch 2.7.0, numpy 2.2.6 -- is in the pip
+  section. So pinning exact `defaults` BUILDS of python's runtime bought nothing and was the only
+  thing tying the file to that channel.
+- FIXED: `channels: [conda-forge, nodefaults]` and `dependencies: python=3.10, pip, setuptools`,
+  which is the same three-package base `docs/install.md` creates the generation environment with.
+  The pip section is kept verbatim (78 entries, torch 2.7.0 / torchvision 0.22.0).
+- `env/environment.yml` (generation) lists `defaults` third behind conda-forge, and its own header
+  already says it is a RECORD and that `conda env create` on it fails. Nothing to fix there.
+
 ## `bin/momasplat` ran in a DIFFERENT environment from the one you activated
 
 Measured 2026-12-02 by running the wrapper with an env active whose name is not `momasplat_gen`
@@ -1095,6 +1139,27 @@ GPU-less build host and on the documented Isaac-separately path.
 ## Checked and NOT broken, 2026-12-02 -- do not re-check these
 
 Recorded so the next clean-install attempt does not spend time on them:
+
+- **A reader's `git clone --recurse-submodules` can reach every submodule.** All 12 `.gitmodules`
+  URLs are `https://` (not SSH, which would need keys a reader does not have), and all 12 answer
+  HTTP 200 to an UNAUTHENTICATED `info/refs?service=git-upload-pack` -- including the nine
+  `arnavbalaji/*` forks, so none is private. Checked with plain `curl`, deliberately not `gh`,
+  because `gh` would use the owner's own token and hide exactly the failure being looked for.
+- **The documented clone URL matches the remote** (`https://github.com/arnavbalaji/momasplat.git`
+  against `git@github.com:arnavbalaji/momasplat.git`).
+- **The one upstream-pinned submodule with a local edit carries an INERT one.** Nine submodules
+  are our own forks, so their changes are committed and a reader gets them with the clone;
+  `BEHAVIOR-1K`, `curobo`, `fused-ssim` and `Grounded-SAM-2` are pinned upstream, so an edit there
+  can only live in `patches/`. Only BEHAVIOR-1K has one: 18 lines adding a `usd_path` override
+  gated on `TIAGO_MOMASPLAT_USD`, which nothing in the release sets. So a reader who never applies
+  it behaves identically, and `notes/modifications.md` documents `git apply` for anyone who wants
+  it. ⇒ No load-bearing fix is stranded in a patch file.
+- **`install.py`'s new core-dependency step is a no-op on the documented Isaac-first order.**
+  `pip install --dry-run -c env/constraints.txt numpy<2 h5py hydra-core omegaconf wandb` in
+  `momasplat_gen` (which has omnigibson) resolves with rc=0 and NOTHING to install -- numpy
+  1.26.4, h5py 3.16.0, hydra-core 1.3.3, omegaconf 2.3.1, wandb 0.28.0 all already satisfy it.
+  Worth knowing because that step was only ever exercised on an env WITHOUT Isaac, where every
+  one of those five was missing.
 
 - **The checkpoint URLs are live.** `sam2.1_hiera_large.pt` from
   `dl.fbaipublicfiles.com/segment_anything_2/092824` and both GroundingDINO `.pth` files from
