@@ -1086,6 +1086,30 @@ early, so `make_combined_plot_anchored_with_thumbs.py`, which IS shipped, never 
   sets `auto_viz: false` beside the `auto_viz_sample: false` that was already there. Verified on
   all four domain/variant combinations.
 
+## THE DOCUMENTED INSTALL IS VERIFIED END TO END, INCLUDING ISAAC -- FOR THE FIRST TIME
+
+2026-12-03, after the two defects below were fixed. Fresh conda environment, BEHAVIOR-1K with
+`--omnigibson --bddl --dataset`, then `install.py`, all from the READER'S CLONE:
+
+    install.py                exit 0,  "Everything install.py installs is present."
+    install.py --check        exit 0,  **all 22 checks [ok], nothing missing**
+                              -- CUDA visible and omnigibson included, which no previous
+                                 verification on this machine has ever had
+    torch 2.6.0+cu124 | cuda True | numpy 1.26.4 | omnigibson + gsplat import
+
+And it does real work, not just imports: `scripts/check_object_poses.py --domain real --variant
+real_scratch --demo demo_59` in that environment gives median IoU **0.824** and median centroid
+**20.7 px** -- identical to the dev tree's recorded numbers AND to the clean no-Isaac env.
+
+⇒ **THREE ENVIRONMENTS NOW AGREE ON A MEASURED RESULT:** the one everything was developed in, a
+  clean `install.py`-only one, and a full documented one built from scratch with Isaac. That is
+  the claim the release needed and could not make this morning.
+⇒ KEEP THE TEST ENVIRONMENTS' ROLES STRAIGHT when reading older notes: `momasplat_clean_test`
+  has NO Isaac (by design -- it is what found the eleven pip-level defects), `momasplat_isaac_test`
+  is the full documented path, and `momasplat_gen` is the historical one that was layered onto an
+  env which already had torch 2.6.0+cu124, which is precisely why it could never have caught the
+  wrong-torch defect.
+
 ## ★★★★★ AND MY OWN CPATH FIX THEN BROKE THE BUILD IN AN ISAAC ENVIRONMENT
 
 Found 2026-12-03, immediately after the torch fix above, by running `install.py` on the env that
