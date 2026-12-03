@@ -696,8 +696,27 @@ def report(il: bool, after_install: bool = False) -> int:
             if not good:
                 why = why + "\n      " + detail
         elif label == "ffmpeg":
+            # ★ ENCODE SOMETHING, DO NOT JUST ASK FOR THE VERSION. What prep needs is an h264
+            #   mp4 (`merged.mp4`, which the scene stage then REQUIRES), and this project has
+            #   already lost that once: a GLIBC-broken ffmpeg in the generation environment
+            #   meant merged.mp4 was never written, prep still exited 0, and it surfaced hours
+            #   later as a missing file. A one-frame lavfi encode costs ~0.2 s and tests the
+            #   thing that propagates rather than the thing that is easy to ask.
             f = have("ffmpeg")
             good = bool(f) and quiet([f, "-version"])
+            if good:
+                import tempfile
+                with tempfile.TemporaryDirectory() as td:
+                    out = os.path.join(td, "probe.mp4")
+                    quiet([f, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                           "-i", "testsrc=size=64x48:rate=5:duration=1",
+                           "-c:v", "libx264", "-pix_fmt", "yuv420p", out])
+                    if not (os.path.isfile(out) and os.path.getsize(out) > 0):
+                        good = False
+                        why = ("ffmpeg starts but cannot encode h264. prep writes merged.mp4 "
+                               "with it and the scene stage requires that file, so prep would "
+                               "print an error and still exit 0. Install a working one:  "
+                               "conda install -c conda-forge ffmpeg")
         else:
             good = ok(test)
         print(f"  [{'ok' if good else 'MISSING'}] {label}")

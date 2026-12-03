@@ -1370,6 +1370,13 @@ Recorded so the next clean-install attempt does not spend time on them:
   gated on `TIAGO_MOMASPLAT_USD`, which nothing in the release sets. So a reader who never applies
   it behaves identically, and `notes/modifications.md` documents `git apply` for anyone who wants
   it. ⇒ No load-bearing fix is stranded in a patch file.
+- **The ffmpeg check now ENCODES rather than asking for a version.** `ffmpeg -version` proves the
+  binary starts; what prep needs is an h264 mp4 (`merged.mp4`, which the scene stage then
+  REQUIRES), and this project has already lost that once -- a GLIBC-broken ffmpeg meant
+  merged.mp4 was never written, prep exited 0 anyway, and it surfaced hours later as a missing
+  file. A one-frame lavfi encode costs ~0.2 s. CALIBRATED: a stub that answers `-version` and
+  fails everything else reads `[MISSING]` with the cause; `momasplat_gen`, the clean env and the
+  Isaac env all stay `[ok]`, and all three genuinely write h264.
 - **A reader-built environment running a reader's clone reproduces a known result EXACTLY.**
   `scripts/check_object_poses.py --domain real --variant real_scratch --demo demo_59`, run from
   the fresh unauthenticated clone with the clean test environment (built end to end by
