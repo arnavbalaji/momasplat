@@ -1218,6 +1218,13 @@ Recorded so the next clean-install attempt does not spend time on them:
   pass `--help` there. ⇒ This is the strongest check short of a full generation run, and it is
   the one that was never available before: it separates "our machine works" from "the release
   works".
+- **The step that was broken now RUNS on real data from a clone, bit-identically.** With the fix
+  published, `interpolate_frames_with_outlier_detection.py` run from the fresh clone in the clean
+  environment against `runs/scratch_sim_v2`'s scene COLMAP wrote **4105 camtoworld poses**, frames
+  169..15649, and `max |diff|` against the npz already in that tree is **0.0**. So the whole chain
+  that was dead in a clone -- `examples.datasets.colmap.Parser` (which needs the pure-python
+  pycolmap), `interpolation_utils`, `detect_outliers` -- works, and agrees exactly with what the
+  dev path produced.
 - **The documented two-step order is internally consistent, read out of BEHAVIOR-1K's own
   `setup.sh` at the pinned commit.** It installs `torch==2.6.0 torchvision==0.21.0` from the
   `cu124` index and, just above that, `pip install "numpy<2" "setuptools<=79"`. So BOTH of the
