@@ -218,3 +218,25 @@ python -m pip install -e third_party/object-gsplat --no-deps
 ```
 
 It is informational and does not make the check fail.
+## `Terms not accepted. Installation cancelled.` from BEHAVIOR-1K's setup.sh
+
+You ran it with no terminal to answer on — detached, under `nohup`, or in CI. It asks
+
+```
+Do you accept ALL of the above terms? (y/N)
+```
+
+before installing anything, reads one line, and exits 1 on anything that is not `y`. With stdin
+at `/dev/null` that read gets end-of-file immediately, so the longest step of the install fails
+in a second and the reason is a licence prompt rather than anything technical.
+
+Either run it in a terminal you can type into, or accept the three sets of terms explicitly —
+conda's, NVIDIA's Isaac Sim EULA, and the BEHAVIOR dataset licence:
+
+```bash
+./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4 \
+    --accept-conda-tos --accept-nvidia-eula --accept-dataset-tos
+```
+
+Passing those flags *is* accepting those terms, so read them first — `./setup.sh --help` lists
+them and the script prints each one in full.

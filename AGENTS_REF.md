@@ -1225,6 +1225,14 @@ Recorded so the next clean-install attempt does not spend time on them:
   that was dead in a clone -- `examples.datasets.colmap.Parser` (which needs the pure-python
   pycolmap), `interpolation_utils`, `detect_outliers` -- works, and agrees exactly with what the
   dev path produced.
+- **BEHAVIOR-1K's `setup.sh` exits 1 immediately when detached, and the docs already cover it.**
+  `prompt_for_terms` runs before anything is installed, does a bare `read -r`, and exits 1 on
+  anything but `y`; with stdin at `/dev/null` that is an instant EOF. This is the same shape as
+  the segmentation gate's bare `input()` that this project already recorded -- now in a
+  third-party script, on the install's FIRST and longest step, which our own standing rule says
+  to detach. `docs/install.md` does name the three accept flags, so no change was needed there;
+  `docs/troubleshooting.md` now carries the message a detached run actually prints, because
+  "Terms not accepted. Installation cancelled." reads like a technical failure.
 - **The documented two-step order is internally consistent, read out of BEHAVIOR-1K's own
   `setup.sh` at the pinned commit.** It installs `torch==2.6.0 torchvision==0.21.0` from the
   `cu124` index and, just above that, `pip install "numpy<2" "setuptools<=79"`. So BOTH of the
