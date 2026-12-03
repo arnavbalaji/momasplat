@@ -64,18 +64,32 @@ many demos into one large run and expect hundreds of registrations.
 
 ## §6.3 — The Sim(3) bridge
 
-**Anisotropic scale.** We fit `k_long = 1.217`, `k_rad = 1.181`. §6.3's Sim(3) has one uniform
-scale.
+**~~Anisotropic scale~~ — NOT A DEVIATION ANY MORE. Verified absent 2026-12-03.** This entry
+said we fit `k_long = 1.217`, `k_rad = 1.181` against §6.3's single uniform scale. Neither name
+appears anywhere in the release — not in `momasplat/`, `configs/`, `scripts/` or any vendored
+repo on the pipeline path. It lived in a scratch script that the release does not run. The
+Sim(3) this code fits is uniform, as the paper specifies.
+
+> This is the second entry on this page found to describe something the code no longer does (the
+> gripper anchor was the first). **A disclosed deviation that is not real is as much a defect as
+> an undisclosed one that is** — it understates the implementation in a write-up and sends the
+> next reader looking for code that is not there. Re-check this page against the code before
+> quoting it.
 
 **Per-demo placement by mask triangulation**, not the Sim(3) as written. Measured 0.68 IoU versus
 0.106 for the Sim(3) placement.
 
 **An upright prior** on the object's long axis.
 
-> ⚠ **The bridge is per-demo and must stay per-demo** — odometry resets each episode. Using one
-> demo's Sim(3) for another is wrong by construction, and the real configuration currently does
-> exactly that (a bridge fitted on `demo_20` applied to `demo_59`). This is a known open defect,
-> not a design choice.
+> ⚠ **The bridge is per-demo and must stay per-demo** — odometry resets each episode, so using
+> one demo's Sim(3) for another is wrong by construction.
+>
+> ★ **The release no longer does that. Verified 2026-12-03.** This paragraph used to end "the
+> real configuration currently does exactly that (a bridge fitted on `demo_20` applied to
+> `demo_59`)". Both real configs now name a bridge fitted for the demo they generate —
+> `sim3_real_demo_59.json` and `sim3_real_scratch_demo_59.json` — each written by
+> `momasplat bridge`, each carrying the provenance line "PER DEMO: odometry resets each
+> episode." The rule stands; the defect it described is closed.
 
 ---
 
