@@ -1389,6 +1389,27 @@ Recorded so the next clean-install attempt does not spend time on them:
   gated on `TIAGO_MOMASPLAT_USD`, which nothing in the release sets. So a reader who never applies
   it behaves identically, and `notes/modifications.md` documents `git apply` for anyone who wants
   it. ⇒ No load-bearing fix is stranded in a patch file.
+- **`segment` and `track` RUN from a clone too, and the historically-unwired outputs exist.**
+  Same staged two-demo capture, same clone, same Isaac environment, GPU chosen at launch:
+    - `segment` exit 0, GroundingDINO detected the bottle on both demos (demo_8 box 188x395 px,
+      matching the ~187x386 this file records for it; the nav demo 55x149, as a distant view
+      should be), and it **stopped cleanly at the human gate** -- "stdin is not a terminal, so
+      this gate cannot be answered here" + how to continue -- which is the detached behaviour
+      working rather than the old bare `input()` EOFError.
+    - ★ LOOKED AT THE MASKS, which is what that gate is for: the box is on the bottle, not the
+      orange, the books, the laptop or the gripper. The colour is visibly right too, which
+      corroborates the numeric BGR check from the other side.
+    - `track` exit 0 and produced **`merged_demos_0/images_rgba_0` (837 frames, 4-channel,
+      alpha 2.55% of frame)** -- the object stage's input, and the output of `per_object_wave`,
+      which this file records as DEFINED AND NEVER CALLED. It is wired, verified on fresh data.
+    - the inverted `scene_masks` (1350 frames) are binary at **96.7-97.9% white / 2.1-3.3%
+      black**, i.e. black = the object, matching the figures recorded for the F2 fix. ★ POLARITY
+      IS THE HALF THAT CANNOT BE CHECKED BY READING, and it is right.
+- **The scene step's camera is correct for a freshly-derived capture config, checked without
+  running it.** `R._env(cfg)` for the staged capture gives
+  `COLMAP_CAM_PARAMS=1554.6557812894976, ...` from the config's own `intrinsics` block -- not the
+  real robot's hardcoded 1507.21 that cost 4.9 dB. Worth doing this way: reading the environment
+  a stage WOULD get costs one command, where the stage itself costs hours.
 - **The segmentation weights are PER CHECKOUT, and the stage used to say so only in its own log.**
   Found 2026-12-03 by running `--step segment` from a second clone that `install.py` had never
   been run in: `grounded_sam2_local_multiclass.py` runs with `third_party/Grounded-SAM-2` as its
