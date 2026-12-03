@@ -1210,6 +1210,14 @@ Recorded so the next clean-install attempt does not spend time on them:
   gated on `TIAGO_MOMASPLAT_USD`, which nothing in the release sets. So a reader who never applies
   it behaves identically, and `notes/modifications.md` documents `git apply` for anyone who wants
   it. ⇒ No load-bearing fix is stranded in a patch file.
+- **A reader-built environment running a reader's clone reproduces a known result EXACTLY.**
+  `scripts/check_object_poses.py --domain real --variant real_scratch --demo demo_59`, run from
+  the fresh unauthenticated clone with the clean test environment (built end to end by
+  `install.py`, zero foreign copies), gives median IoU **0.824** and median centroid **20.7 px**
+  -- the same figures this file records from the dev tree. All 18 scripts under `scripts/` also
+  pass `--help` there. ⇒ This is the strongest check short of a full generation run, and it is
+  the one that was never available before: it separates "our machine works" from "the release
+  works".
 - **The documented two-step order is internally consistent, read out of BEHAVIOR-1K's own
   `setup.sh` at the pinned commit.** It installs `torch==2.6.0 torchvision==0.21.0` from the
   `cu124` index and, just above that, `pip install "numpy<2" "setuptools<=79"`. So BOTH of the
