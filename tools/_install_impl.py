@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -421,18 +422,55 @@ def ensure_cuda_toolkit() -> str:
     #    are the ones torch was built against, so they cannot disagree with it -- and this
     #    environment's conda libcusparse is 12.8 against a torch that wants 12.4.
     inc_dirs = []
+    # ★★★★★ $CUDA_HOME/include FIRST, AND IT WAS MISSING -- WHICH BROKE A REAL BUILD.
+    #   Measured 2026-12-03 on an environment with Isaac in it: cuda-cccl 12.4 ships in more
+    #   than one VARIANT and only some populate `targets/<arch>/include`. The clean test env
+    #   had that directory, the Isaac env did not -- same package, same version -- so looking
+    #   only there left NO toolkit include path at all, the pip nvidia dirs below were the only
+    #   ones on CPATH, and groundingdino compiled against Isaac's leftover CUDA 13 headers and
+    #   died with "Error compiling objects for extension". BOTH envs have `include/nv/target`
+    #   and `include/cuda_fp16.h`, so this is the reliable path and `targets/` is the supplement.
+    d = os.path.join(root, "include")
+    if os.path.isdir(d):
+        inc_dirs.append(d)
     for arch in ("x86_64-linux", "sbsa-linux", "aarch64-linux"):
         d = os.path.join(root, "targets", arch, "include")
         if os.path.isdir(d):
             inc_dirs.append(d)
             break
+    # ★ AND SKIP WHEELS BUILT FOR A DIFFERENT CUDA MAJOR. An environment that has had Isaac
+    #   installed carries `nvidia/cu13/include` (CUDA 13, from isaacsim's dependencies) beside
+    #   the `nvidia/<lib>/include` dirs torch's cu124 wheels provide. Sorted, `cu13` comes
+    #   FIRST, so its cusparse.h and friends shadowed the matching ones and the build mixed
+    #   CUDA 13 headers with nvcc 12.4. env/constraints.txt says which major is wanted, so read
+    #   it instead of guessing.
+    want = ""
+    try:
+        for line in open(CONSTRAINTS, encoding="utf-8"):
+            if line.startswith("torch=="):
+                cu = line.strip().split("+cu")[-1]
+                if cu.isdigit():
+                    want = "cu" + cu[:2]
+                break
+    except Exception:
+        pass
     try:
         import sysconfig
         nvidia = os.path.join(sysconfig.get_paths()["purelib"], "nvidia")
         if os.path.isdir(nvidia):
-            inc_dirs += sorted(d for d in
-                               (os.path.join(nvidia, n, "include") for n in os.listdir(nvidia))
-                               if os.path.isdir(d))
+            found = sorted(d for d in
+                           (os.path.join(nvidia, n, "include") for n in os.listdir(nvidia))
+                           if os.path.isdir(d))
+            if want:
+                other = [d for d in found if re.search(r"/cu\d+/", d)
+                         and ("/%s/" % want) not in d]
+                if other:
+                    print("  skipping %d nvidia include dir(s) built for another CUDA major "
+                          "(the pin is %s): %s"
+                          % (len(other), want, ", ".join(
+                              os.path.basename(os.path.dirname(d)) for d in other)))
+                found = [d for d in found if d not in other]
+            inc_dirs += found
     except Exception:
         pass
     added = [d for d in inc_dirs if d not in os.environ.get("CPATH", "").split(os.pathsep)]

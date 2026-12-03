@@ -1086,6 +1086,43 @@ early, so `make_combined_plot_anchored_with_thumbs.py`, which IS shipped, never 
   sets `auto_viz: false` beside the `auto_viz_sample: false` that was already there. Verified on
   all four domain/variant combinations.
 
+## ★★★★★ AND MY OWN CPATH FIX THEN BROKE THE BUILD IN AN ISAAC ENVIRONMENT
+
+Found 2026-12-03, immediately after the torch fix above, by running `install.py` on the env that
+HAD Isaac in it: `groundingdino` died with `RuntimeError: Error compiling objects for extension`.
+The clean test environment had compiled all six extensions happily. The difference is Isaac, and
+the defect was in the CPATH code I added earlier the same week.
+
+### TWO FAULTS, BOTH IN THAT CODE
+1. **It added `targets/<arch>/include` and NEVER `$CUDA_HOME/include`.** cuda-cccl 12.4 ships in
+   more than one VARIANT: the clean env's populated `targets/x86_64-linux/include`, the Isaac
+   env's did not -- **same package, same version 12.4.127, different build string**. So in the
+   Isaac env the loop found nothing and NO toolkit include path went on CPATH at all. Both
+   environments do have `include/nv/target` and `include/cuda_fp16.h`. ⇒ This is the
+   `libfaiss` lesson again, recorded in this file already: **A VERSION DOES NOT IDENTIFY A
+   PACKAGE.** I checked that the headers existed in one env and generalised from it.
+2. **The pip `nvidia/` include dirs are sorted, and `cu13` sorts FIRST.** An environment that has
+   had Isaac installed carries `nvidia/cu13/include` -- CUDA 13 headers, from isaacsim's own
+   dependency set -- beside the per-library `nvidia/<lib>/include` dirs torch's cu124 wheels
+   provide. With no toolkit path ahead of them, `cusparse.h` and friends came from CUDA 13 while
+   nvcc was 12.4.
+
+### PROVEN AT THE COMPILER, NOT INFERRED FROM THE TRACEBACK
+A three-line `.cu` that includes `cuda_fp16.h`, `nv/target` and `cusparse.h`, compiled with each
+env's own nvcc:
+
+    CPATH as the OLD code built it, Isaac env    rc=2, on nvidia/cu13/include/cusparse.h
+    CPATH as the NEW code builds it, Isaac env   rc=0
+    ... clean env                                rc=0
+    ... momasplat_gen (the working env)          rc=0
+
+⇒ FIXED: `$CUDA_HOME/include` goes on FIRST, `targets/<arch>/include` after it when present, and
+  any pip `nvidia/cu<N>/include` whose major is not the one `env/constraints.txt` pins is SKIPPED
+  with a printed line naming it. The pin is read from the constraints file rather than guessed.
+- ★ **AND THIS IS WHY THE ISAAC RUN WAS WORTH AN HOUR.** Everything up to here was verified on an
+  environment WITHOUT Isaac, and this defect only exists with it: the cu13 wheels arrive with
+  isaacsim. A clean-room test that skips the expensive step tests a different system.
+
 ## ★★★★★ THE DOCUMENTED INSTALL PRODUCED THE WRONG TORCH, AND NOTHING COULD WORK AFTER IT
 
 The single worst install defect found, 2026-12-03, and it is at step one. Ran the install page's
