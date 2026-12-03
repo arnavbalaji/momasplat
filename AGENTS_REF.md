@@ -1042,6 +1042,50 @@ level, so it is not optional even though `MOMASPLAT_WANDB` controls whether it *
 ★ **A SINGLE "pipeline imports" CHECK ONLY EVER NAMES THE FIRST MISSING MODULE.** Each clean-install
 round surfaced exactly one more. Expect to iterate rather than to fix it once.
 
+## Two hardcoded author-machine paths ON THE GENERATION PATH, and one script that never existed
+
+Found 2026-12-03 by sweeping every git-TRACKED `.py` and `.sh` in all 12 submodules plus the
+parent for `/data-local/arnavb21`, counting only code (string literals and non-comment shell
+lines), and then classifying each hit by whether a sibling is resolved before it.
+
+    30 hits total
+      4  already correct -- sibling resolved from __file__, hardcoded path only as a fallback
+     ~14 module docstrings, or scratch scripts nothing in the release invokes
+      3  BARE and on a path something invokes      <- fixed
+      1  a referenced script that does not exist   <- fixed
+
+### The three bare ones
+    sample_base_deltas_ik_v2.py:309      subprocess.run(cwd="/data-local/arnavb21/pipeline-momasplat")
+                                         to run compute_centroids.py, which GENERATION NEEDS.
+                                         A reader gets NotADirectoryError.
+    sample_base_deltas_ik_colmap.py:56   module-level sys.path.insert of the same path, then
+                                         `from compute_centroids import build_pose_dict`, which
+                                         fails outright if it is wrong. Imported by
+                                         sample_base_deltas_ik_perturbed.py, i.e. the unified
+                                         sampler's own parent chain.
+    render_sample_viz.py:39-40           two inserts; lower severity because configs/base.yaml
+                                         sets `auto_viz_sample: false`, and the call site treats
+                                         a failure as a warning.
+★ **AND THEY ARE INVISIBLE FROM THIS MACHINE BY CONSTRUCTION** -- `/data-local/arnavb21/pipeline-momasplat`
+  EXISTS here, so the hardcoded path resolves and every test passes. A fresh clone on this same
+  box cannot catch it either, for the same reason. This is the gsplat/`detect_outliers` lesson in
+  a second form: ask what the code would resolve to ELSEWHERE, because running it here cannot
+  tell you.
+⇒ All three now resolve the sibling under `third_party/` first, which is the pattern four other
+  files in these repos already use -- their comments record this exact defect being fixed before.
+  So the fix was known and three call sites were missed. **GREP FOR THE PATTERN, NOT THE FILE.**
+
+### And the tenth "referenced but never wired"
+`_render_thumbs_and_anchored_plot` shells out to **`render_scene_obj_thumbs_merged.py`**, which
+has never existed: not in the repo, not in `git log --all`, not in `CODE_BACKUP_20261018`, not in
+the September deletion manifest. `auto_viz` defaults to **True** and was NOT set in any config, so
+every generation run spawned a conda subprocess that cannot succeed, printed
+`[VIZ WARN] thumbnail render exited 127` -- which reads as a broken install -- and then `return`ed
+early, so `make_combined_plot_anchored_with_thumbs.py`, which IS shipped, never ran either.
+⇒ FIXED both ways: the sampler now checks and prints what is missing, and `configs/base.yaml`
+  sets `auto_viz: false` beside the `auto_viz_sample: false` that was already there. Verified on
+  all four domain/variant combinations.
+
 ## The scene stage's last step died in a clone, and the cause was an UNTRACKED file
 
 Found 2026-12-03, and it is the most expensive shape a release bug can have: it fails at the END

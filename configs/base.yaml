@@ -106,6 +106,10 @@ save_frames: true
 save_h5: true
 overwrite_h5: false
 auto_viz_sample: false
+# The thumbnail + anchored-plot visualisation needs render_scene_obj_thumbs_merged.py, which is
+# referenced by the sampler and has never existed in this repository. Off, so a generation run
+# does not spawn a subprocess that cannot succeed. The sampler says so if you turn it on.
+auto_viz: false
 
 # --- environment -----------------------------------------------------------
 # Leave this alone unless conda lives somewhere unusual on your machine. It is only a HINT:
