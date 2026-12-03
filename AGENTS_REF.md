@@ -1042,6 +1042,62 @@ level, so it is not optional even though `MOMASPLAT_WANDB` controls whether it *
 ★ **A SINGLE "pipeline imports" CHECK ONLY EVER NAMES THE FIRST MISSING MODULE.** Each clean-install
 round surfaced exactly one more. Expect to iterate rather than to fix it once.
 
+## The scene stage's last step died in a clone, and the cause was an UNTRACKED file
+
+Found 2026-12-03, and it is the most expensive shape a release bug can have: it fails at the END
+of the scene stage, after the splat has finished training.
+
+`object-gsplat/interpolate_frames_with_outlier_detection.py` has, with no `sys.path` setup:
+
+    from detect_outliers import detect_pose_outliers
+
+so that module must sit beside it. **It never did.** `detect_outliers.py` existed only as an
+UNTRACKED file in the sibling `/data-local/arnavb21/object-gsplat` checkout -- `git log --all`
+in that repo has no commit touching it -- so no clone has ever contained it.
+
+- BOTH stages run that script: `run_scene_gsplat_with_gsam.py` as the scene stage's last
+  sub-step, and `run_object_gsplat.py` for object pose interpolation. `vendored_checkout()`
+  resolves to `third_party/object-gsplat`, so both take the shipped copy.
+- REPRODUCED ON A FRESH CLONE, which is the only reason it was believable:
+  `ModuleNotFoundError: No module named 'detect_outliers'` at line 30. After shipping the file
+  the script's `--help` runs through all three of its imports.
+- FIXED by committing it into `third_party/object-gsplat`, where it belongs: it imports
+  `examples.datasets.colmap.Parser` from THAT repo, and it is byte-identical to the copy
+  `pipeline-momasplat` already ships beside its own `interpolate_poses_smooth.py`.
+
+### ★★★★★ WHY IT HID FOR WEEKS: THE ENVIRONMENT IMPORTED A DIFFERENT COPY THAN THE RELEASE SHIPS
+
+`import gsplat` in `momasplat_gen` resolves to `/data-local/arnavb21/object-gsplat/gsplat`, a
+SIBLING of the release, not `third_party/object-gsplat`. The two trees differ, and the untracked
+`detect_outliers.py` lives in the sibling. So every test of ours passed against code a reader
+does not get.
+
+    gsplat         -> /data-local/arnavb21/object-gsplat/gsplat
+    wildgaussians  -> /data-local/arnavb21/wild-gaussians/wildgaussians
+    groundingdino  -> /data-local/arnavb21/Grounded-SAM-2/grounding_dino/groundingdino
+
+⇒ **`install.py --check` NOW PRINTS THIS.** `foreign_copies()` reports any vendored package that
+  resolves neither inside this checkout nor in site-packages -- the signature of an editable
+  install of a sibling directory. Informational, so it does not change the exit code.
+  CALIBRATED BOTH WAYS: the clean test env (installed entirely from this checkout) prints
+  nothing; `momasplat_gen` prints the three above.
+- ★ AND A SWEEP FOR THE SAME BUG CLASS FOUND NOTHING ELSE. A script walking every TRACKED `.py`
+  in all 12 submodules plus the parent, resolving each bare import against a sibling file, and
+  flagging any that exists on disk but is UNTRACKED, returns zero. **CALIBRATED ON THE KNOWN
+  POSITIVE** by `git rm --cached` on that one file, which it flags -- without that step the
+  "0 hits" would have meant nothing. Shipped as `tools/check_untracked_imports.py`, whose
+  docstring carries the two-command calibration.
+- ★ A MEASUREMENT ERROR OF MINE INSIDE THE SAME HOUR, and the tell is this file's standing one:
+  my first probe read `__file__` only, which is `None` for some packages, and
+  `os.path.realpath('')` returns the CWD -- so TWO packages reported the IDENTICAL bogus path
+  `/data-local/arnavb21`, and I nearly recorded five foreign copies instead of three. An
+  identical value across rows is the measurement, not the data. The check falls back to
+  `__path__`.
+- ⇒ **THE REUSABLE RULE: WHAT THE ENVIRONMENT IMPORTS IS NOT WHAT THE REPOSITORY SHIPS, AND
+  ONLY A CLONE CAN TELL YOU.** `git status` is clean, `--check` says everything imports, every
+  stage runs -- and the clone is missing a file. Run the stage from a fresh clone, or at minimum
+  check where each package resolves from.
+
 ## Four submodules are pinned to commits that exist only on this machine
 
 Measured 2026-12-02, `git submodule foreach` comparing each gitlink SHA against

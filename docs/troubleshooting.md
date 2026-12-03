@@ -188,3 +188,33 @@ settled it. It is written to be handed to a coding agent — if you are using on
 install or run this, give it that file.
 
 Otherwise, open an issue.
+
+## `ModuleNotFoundError: No module named 'detect_outliers'` at the end of the scene stage
+
+Fixed in this release — if you see it, your `third_party/object-gsplat` is older than the
+checkout. Update the submodules:
+
+```bash
+git submodule update --init --recursive
+```
+
+That module sits beside `interpolate_frames_with_outlier_detection.py`, which the scene stage
+runs after the splat has trained and the object stage runs for pose interpolation. The splat
+itself is already saved when this happens, so you do not need to retrain: re-run the poses step.
+
+## `install.py --check` says a package comes from OUTSIDE this checkout
+
+```
+note: this environment imports 2 vendored package(s) from OUTSIDE this checkout
+        gsplat    /somewhere/else/object-gsplat/gsplat
+```
+
+Something installed those packages from another directory — usually an editable install of a
+copy you cloned separately — so the code you run is not the code in `third_party/`. Harmless if
+you meant it. To use this checkout's copies:
+
+```bash
+python -m pip install -e third_party/object-gsplat --no-deps
+```
+
+It is informational and does not make the check fail.

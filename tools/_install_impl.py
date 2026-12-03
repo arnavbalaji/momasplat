@@ -558,6 +558,56 @@ def fetch_checkpoints(skip: bool) -> None:
             os.symlink(src, dst)
 
 
+def foreign_copies() -> list:
+    """Vendored packages this environment imports from OUTSIDE this checkout.
+
+    ★ WHY THIS EXISTS. On the machine the release was built, `import gsplat` resolved to a
+      SIBLING checkout, not to third_party/object-gsplat -- and that masked a real defect for
+      weeks: `detect_outliers.py` was an untracked file in the sibling, so every stage that
+      imports it worked here and had NEVER worked in a clone. We were verifying code we do
+      not ship.
+    A package built from third_party into site-packages is fine -- that is what install.py
+    does. The hazard is a path that is neither site-packages nor inside this checkout, which
+    is what an editable install of a sibling directory looks like.
+    `omnigibson` is left out on purpose: BEHAVIOR-1K's own script installs it, from wherever
+    the reader ran that script, so its location is legitimately outside our control -- and
+    importing it costs tens of seconds.
+    """
+    mods = ["gsplat", "wildgaussians", "groundingdino", "sam2", "curobo",
+            "diff_gaussian_rasterization", "simple_knn", "fused_ssim", "pycolmap_scene"]
+    probe = (
+        "import os, importlib, sys\n"
+        "for m in %r:\n"
+        "    try:\n"
+        "        mod = importlib.import_module(m)\n"
+        "    except Exception:\n"
+        "        continue\n"
+        # ★ __file__ IS None FOR SOME PACKAGES and os.path.realpath('') returns the CWD, so a
+        #   __file__-only probe reports the working directory as the install location. The tell
+        #   was two packages reporting the IDENTICAL bogus path; fall back to __path__.
+        "    f = getattr(mod, '__file__', None)\n"
+        "    if not f:\n"
+        "        pp = list(getattr(mod, '__path__', []) or [])\n"
+        "        f = pp[0] if pp and os.path.isdir(str(pp[0])) else None\n"
+        "    if not f:\n"
+        "        continue\n"
+        "    print(m, os.path.realpath(f), sep='\\t')\n"
+    ) % (mods,)
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    here = os.path.realpath(HERE)
+    bad = []
+    for line in (out.stdout or "").splitlines():
+        if "\t" not in line:
+            continue
+        m, path = line.split("\t", 1)
+        if "site-packages" in path or "dist-packages" in path:
+            continue
+        if path.startswith(here + os.sep) or path == here:
+            continue
+        bad.append((m, os.path.dirname(path) if os.path.isfile(path) else path))
+    return bad
+
+
 def report(il: bool, after_install: bool = False) -> int:
     print(f"\nMoMaSplat install check  ({sys.executable})\n")
     bad = []
@@ -615,6 +665,15 @@ def report(il: bool, after_install: bool = False) -> int:
         print(f"  [{'ok' if good else 'MISSING'}] {label}")
         if not good:
             bad.append((label, why))
+    foreign = foreign_copies()
+    if foreign:
+        print("\n  note: this environment imports %d vendored package(s) from OUTSIDE this\n"
+              "        checkout, so what you run is not what this repository ships:" % len(foreign))
+        for m, path in foreign:
+            print(f"          {m:<28} {path}")
+        print("        Fine if deliberate. To use this checkout's copies:\n"
+              "            python -m pip install -e third_party/<repo> --no-deps")
+
     theirs = [b for b in bad if b[0] in NOT_OURS]
     # Only what install.py INSTALLS may set its exit code; see NOT_OURS.
     blocking = [b for b in bad if b[0] not in NOT_OURS] if after_install else bad
@@ -766,12 +825,24 @@ def main() -> int:
     # Isaac and torch are the precondition for everything else, and installing on top of a
     # wrong torch wastes the whole run.
     if not ok("import torch; assert torch.__version__.startswith('2.6')"):
-        sys.exit("install.py: torch 2.6.0+cu124 is not installed in this environment (%s).\n"
+        # ★ WHICH OF THE TWO CAUSES IS IT? "No torch here" means either BEHAVIOR-1K has not
+        #   been run, or it HAS and this interpreter is not the environment it ran in -- and
+        #   sending the second reader back to `./setup.sh` costs them the longest step in the
+        #   install for nothing. A conda environment has a conda-meta directory; the system
+        #   python does not, which is exactly the forgot-to-activate case.
+        in_conda = os.path.isdir(os.path.join(sys.prefix, "conda-meta"))
+        first = ("" if in_conda else
+                 "\n  ★ AND THIS INTERPRETER IS NOT A CONDA ENVIRONMENT, so the likeliest cause\n"
+                 "    is simply that one is not activated. If you have already installed:\n\n"
+                 "        conda activate momasplat_gen        # or your own env name\n"
+                 "        python install.py\n\n"
+                 "    Only if you have NOT installed yet:\n")
+        sys.exit("install.py: torch 2.6.0+cu124 is not installed in this environment (%s).%s\n"
                  "  BEHAVIOR-1K owns that pin and its own script installs it:\n\n"
                  "      cd third_party/BEHAVIOR-1K\n"
                  "      ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4\n\n"
                  "  Everything below is constrained to that torch, so installing now would "
-                 "build against the wrong one." % sys.executable)
+                 "build against the wrong one." % (sys.executable, first))
 
     print("\n== third-party patches ==")
     apply_upstream_patches()
