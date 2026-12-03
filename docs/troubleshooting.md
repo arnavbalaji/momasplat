@@ -240,3 +240,25 @@ conda's, NVIDIA's Isaac Sim EULA, and the BEHAVIOR dataset licence:
 
 Passing those flags *is* accepting those terms, so read them first — `./setup.sh --help` lists
 them and the script prints each one in full.
+
+## After BEHAVIOR-1K, `torch.cuda.is_available()` is False
+
+Check the version first:
+
+```bash
+python -c "import torch; print(torch.__version__)"
+```
+
+If it is not `2.6.0+cu124` — a clean run of the documented commands produced `2.14.1+cu130` —
+then this is the `--new-env` gap described on the Install page: `setup.sh` installs the pinned
+torch only when it creates its own environment, and `isaacsim` asks only for `torch>=2.5.1`, so
+pip resolved the newest build, whose cu130 wheels cannot drive a CUDA 12.x installation.
+
+```bash
+python -m pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124 \
+    --index-url https://download.pytorch.org/whl/cu124
+```
+
+Safe to do after Isaac is installed: `omnigibson` still imports afterwards, and `cuda` comes
+back True. `install.py` refuses to build anything against the wrong torch, so you will see this
+named rather than a compile error twenty minutes later.

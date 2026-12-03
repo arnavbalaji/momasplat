@@ -1086,6 +1086,61 @@ early, so `make_combined_plot_anchored_with_thumbs.py`, which IS shipped, never 
   sets `auto_viz: false` beside the `auto_viz_sample: false` that was already there. Verified on
   all four domain/variant combinations.
 
+## ★★★★★ THE DOCUMENTED INSTALL PRODUCED THE WRONG TORCH, AND NOTHING COULD WORK AFTER IT
+
+The single worst install defect found, 2026-12-03, and it is at step one. Ran the install page's
+commands verbatim on a fresh environment, from the reader's clone, including Isaac:
+
+    conda create -n <env> python=3.10 pip setuptools -c conda-forge -y
+    cd third_party/BEHAVIOR-1K && ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4 \
+        --accept-conda-tos --accept-nvidia-eula --accept-dataset-tos     -> exit 0
+    python -c "import omnigibson, torch; print(torch.__version__, torch.cuda.is_available())"
+        -> **torch 2.14.1+cu130 | cuda False**
+
+`env/constraints.txt` pins **2.6.0+cu124**, and `install.py` correctly refused to build against
+2.14.1 -- so a reader who follows the page gets an environment the installer rejects, after the
+longest step in the install.
+
+### THE MECHANISM, READ OUT OF setup.sh AND CONFIRMED IN THE LOG
+`setup.sh` lines **193-233** wrap the pinned install in `if [ "$NEW_ENV" = true ]`:
+
+    if [ "$NEW_ENV" = true ]; then
+        ...
+        pip install "numpy<2" "setuptools<=79"
+        pip install torch==2.6.0 torchvision==0.21.0 torchaudio==2.6.0 \
+            --index-url https://download.pytorch.org/whl/cu${CUDA_VER_SHORT}
+    fi
+
+`--new-env` is what makes it create its own `behavior` environment. The documented order creates
+the environment ITSELF, so that block is skipped entirely -- **and `grep` for `torch-2.6.0` in
+the full setup log finds nothing.** What installed torch was the `isaacsim` step, whose metadata
+says only `Requires-Dist: torch>=2.5.1`, so pip resolved the newest build and brought the whole
+`nvidia-*-cu13` wheel set with it. cu130 cannot drive this box's CUDA 12.8, hence `cuda False`.
+
+### WHY IT WAS NEVER SEEN, AND IT IS THIS FILE'S OLDEST PATTERN
+`momasplat_gen` was not built this way. It began as `gsplat_wg_og`, which **already had torch
+2.6.0+cu124**, and Isaac was layered on top -- so the environment everything was developed and
+verified in never ran the documented sequence. ⇒ **THE RECIPE HAD NEVER BEEN EXECUTED.** Reading
+it cannot catch this; only running it can.
+
+### THE FIX, AND THE REPAIR IS VERIFIED NOT ASSERTED
+- `docs/install.md` now carries the torch install as its own step, with the `--new-env`
+  explanation, and says either order works: `isaacsim` is satisfied by 2.6.0, so installing the
+  pin FIRST means pip leaves it alone.
+- `install.py` **installs the pin itself when torch is absent** (it no longer defers to a script
+  that was never going to do it), and when the WRONG torch is present it refuses and names the
+  cause, the version it found, the cu13/driver consequence, and the exact repair command.
+- ★ **CORRECTING TORCH AFTER ISAAC IS SAFE -- MEASURED, because the advice would be worthless
+  otherwise.** In the test env, `pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124
+  --index-url .../cu124` over the 2.14.1 install gives `torch 2.6.0+cu124 | cuda True` and
+  `omnigibson imports ok`.
+- CALIBRATED BOTH WAYS: `momasplat_il` (torch 2.7.0+cu126) gets the refusal naming 2.7.0 and
+  correctly omits the cu13 note; `momasplat_gen` (2.6.0+cu124) passes the gate silently.
+- ★ A BUG I ADDED AND CAUGHT IN THE SAME MINUTE: the new install-it-ourselves branch verified
+  the result with `ok(...)`, which under `--dry-run` runs after a command that was never
+  executed -- so `--dry-run` ABORTED instead of listing the remaining steps. Guarded on `DRY`.
+  A dry run must never fail on the consequences of its own pretending.
+
 ## The scene stage's last step died in a clone, and the cause was an UNTRACKED file
 
 Found 2026-12-03, and it is the most expensive shape a release bug can have: it fails at the END
@@ -1277,13 +1332,15 @@ Recorded so the next clean-install attempt does not spend time on them:
   to detach. `docs/install.md` does name the three accept flags, so no change was needed there;
   `docs/troubleshooting.md` now carries the message a detached run actually prints, because
   "Terms not accepted. Installation cancelled." reads like a technical failure.
-- **The documented two-step order is internally consistent, read out of BEHAVIOR-1K's own
-  `setup.sh` at the pinned commit.** It installs `torch==2.6.0 torchvision==0.21.0` from the
-  `cu124` index and, just above that, `pip install "numpy<2" "setuptools<=79"`. So BOTH of the
-  versions `env/constraints.txt` pins come from Isaac's own installer, which is why the
-  constraint never fights it and why `numpy<2` is the right pin rather than a preference of ours.
-  All four flags the docs tell the reader to pass (`--omnigibson --bddl --dataset
-  --cuda-version 12.4`) are real case branches in that script, and 12.4 is its own default.
+- **~~The documented two-step order is internally consistent~~ -- WRONG, AND I WROTE IT HERE
+  EARLIER THE SAME DAY. See "The documented install produced the wrong torch" below.** What is
+  true: `setup.sh` does contain `pip install torch==2.6.0 torchvision==0.21.0` from the `cu124`
+  index and `pip install "numpy<2" "setuptools<=79"` -- but ALL OF IT is inside
+  `if [ "$NEW_ENV" = true ]`, so none of it runs in the documented order. I read the lines and
+  missed the enclosing `if`, which is this file's recurring lesson in its cheapest form: **READ
+  THE BLOCK A LINE SITS IN, NOT THE LINE.** The four flags the docs pass (`--omnigibson --bddl
+  --dataset --cuda-version 12.4`) ARE real case branches, and 12.4 is the script's own default;
+  that part stands.
 - **`install.py`'s new core-dependency step is a no-op on the documented Isaac-first order.**
   `pip install --dry-run -c env/constraints.txt numpy<2 h5py hydra-core omegaconf wandb` in
   `momasplat_gen` (which has omnigibson) resolves with rc=0 and NOTHING to install -- numpy

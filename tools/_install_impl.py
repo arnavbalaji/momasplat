@@ -837,12 +837,50 @@ def main() -> int:
                  "        conda activate momasplat_gen        # or your own env name\n"
                  "        python install.py\n\n"
                  "    Only if you have NOT installed yet:\n")
-        sys.exit("install.py: torch 2.6.0+cu124 is not installed in this environment (%s).%s\n"
-                 "  BEHAVIOR-1K owns that pin and its own script installs it:\n\n"
-                 "      cd third_party/BEHAVIOR-1K\n"
-                 "      ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4\n\n"
-                 "  Everything below is constrained to that torch, so installing now would "
-                 "build against the wrong one." % (sys.executable, first))
+        # ★★★★★ AND THE THIRD CAUSE IS THE ONE THAT ACTUALLY HAPPENS, MEASURED 2026-12-03 ON
+        #   A FULL CLEAN RUN OF THE DOCUMENTED ORDER. BEHAVIOR-1K installs the pinned torch
+        #   ONLY inside `if [ "$NEW_ENV" = true ]` (setup.sh lines 193-233), i.e. only when you
+        #   let it create its own `behavior` environment. The documented order creates the
+        #   environment itself, so that whole block -- torch==2.6.0+cu124, numpy<2,
+        #   setuptools<=79 -- is SKIPPED, and `isaacsim` (Requires-Dist: torch>=2.5.1) then
+        #   resolves the newest torch there is. The clean run ended on torch 2.14.1+cu130 with
+        #   torch.cuda.is_available() == False, because cu130 wheels cannot drive a CUDA 12.8
+        #   installation. So this message used to send the reader back to a script that was
+        #   never going to install it.
+        found = subprocess.run([sys.executable, "-c",
+                                "import torch; print(torch.__version__)"],
+                               capture_output=True, text=True).stdout.strip()
+        if not found:
+            # Nothing to break: install the pin ourselves. Doing it BEFORE BEHAVIOR-1K is also
+            # fine -- isaacsim asks for torch>=2.5.1, which 2.6.0 satisfies, so pip leaves it.
+            print("\n== torch ==")
+            print("  no torch here, and BEHAVIOR-1K only installs the pin with --new-env, so\n"
+                  "  installing it now (~2.5 GB):")
+            run(PIP[:3] + ["install", "torch==2.6.0+cu124", "torchvision==0.21.0+cu124",
+                           "--index-url", "https://download.pytorch.org/whl/cu124"])
+            # ...but not under --dry-run, where nothing was executed, so the check would
+            # always "fail" and abort the very listing the flag exists to produce.
+            if not DRY and not ok("import torch; "
+                                  "assert torch.__version__.startswith('2.6')"):
+                sys.exit("install.py: the torch install did not take; stopping before the "
+                         "steps that compile against it.")
+        else:
+            # Only claim this when the version string actually says cu13: a CPU build has no
+            # "+cu12" either, and telling someone their CPU wheels are cu13 is just wrong.
+            cu13 = "+cu13" in found
+            sys.exit(
+                "install.py: this environment has torch %s, and everything below is built\n"
+                "  against 2.6.0+cu124.%s\n"
+                "  ★ HOW THIS HAPPENS, AND IT IS NOT YOUR MISTAKE: BEHAVIOR-1K's setup.sh\n"
+                "    installs the pinned torch ONLY under --new-env. If you created the\n"
+                "    environment yourself, as the install page says, that step is skipped and\n"
+                "    isaacsim (which asks only for torch>=2.5.1) pulls the newest one.%s\n\n"
+                "  Put the pin back, then run this again:\n\n"
+                "      python -m pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124 \\\n"
+                "          --index-url https://download.pytorch.org/whl/cu124\n"
+                % (found, first,
+                   "\n    Those cu13 wheels also cannot drive a CUDA 12.x installation, which is\n"
+                   "    why torch.cuda.is_available() is False." if cu13 else ""))
 
     print("\n== third-party patches ==")
     apply_upstream_patches()
