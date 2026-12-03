@@ -1042,6 +1042,32 @@ level, so it is not optional even though `MOMASPLAT_WANDB` controls whether it *
 ★ **A SINGLE "pipeline imports" CHECK ONLY EVER NAMES THE FIRST MISSING MODULE.** Each clean-install
 round surfaced exactly one more. Expect to iterate rather than to fix it once.
 
+## `bin/momasplat` ran in a DIFFERENT environment from the one you activated
+
+Measured 2026-12-02 by running the wrapper with an env active whose name is not `momasplat_gen`
+(the default `$MOMASPLAT_ENV`). Its first case tests `basename($CONDA_PREFIX) == $ENV_NAME`, so a
+differently named env failed that test, fell through, and the wrapper ran
+`conda run -n momasplat_gen` instead -- **a different install, and potentially a different torch,
+from the one the user had activated, with nothing printed to say so.**
+
+- And the other half of the same defect: on a machine where `momasplat_gen` does not exist --
+  which is the normal case for anyone who named their env something else -- it printed "Create it
+  and run `python install.py`" to someone who had already installed, with `MOMASPLAT_ENV`
+  mentioned only as a parenthetical third line.
+- FIXED, case 1b: an active env that can `import gsplat` is used, and the wrapper SAYS which one.
+  `gsplat` is the test because no environment has it by accident, so an active `base` still falls
+  through to `$ENV_NAME` as it should. Skipped when `MOMASPLAT_ENV` is set, so an explicit name
+  always wins over whatever happens to be active.
+- FIXED, the not-found message: it now lists the conda environments on the machine, so the user
+  sees their own name in the list and can pass it.
+- CALIBRATED ON ALL FOUR PATHS: differently-named active env -> uses it and announces it;
+  `MOMASPLAT_ENV` set -> wins over the active env; active `base` -> falls through to the default;
+  name that does not exist -> lists the envs. Controls: the normal path (matching name) and the
+  no-conda-on-PATH path are both unchanged, and all 11 subcommands still resolve.
+- ⇒ THE REUSABLE POINT: **a launcher that cannot use the environment it is standing in should
+  say so rather than quietly choosing another one.** Running in a different env than the active
+  one is the kind of defect that surfaces later as a version mismatch nobody can place.
+
 ## A SUCCESSFUL install exited 1, and the two culprits are not install steps
 
 Measured 2026-12-02 at the end of a clean install that completed every step and passed 19 of 21

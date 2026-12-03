@@ -27,6 +27,23 @@ if [ -n "${CONDA_PREFIX:-}" ] && [ "$(basename "$CONDA_PREFIX")" = "$ENV_NAME" ]
   exec "$CONDA_PREFIX/bin/python" -m momasplat "$@"
 fi
 
+# ── 1b. An environment is active under a DIFFERENT name, and it IS a pipeline env. ──────────
+# Measured 2026-12-02: with such an env active the wrapper fell straight through and silently
+# ran in momasplat_gen -- a different install, and a different torch, from the one the user had
+# activated. And on a machine where momasplat_gen does not exist (the normal case for anyone
+# who named their env something else) it told them to "create it and run install.py" when they
+# had already installed.
+# The test is `import gsplat`, which no environment has by accident, so an active `base` still
+# falls through to $ENV_NAME as it should. Skipped when MOMASPLAT_ENV is set, because an
+# explicit name must win over whatever happens to be active.
+if [ -z "${MOMASPLAT_ENV:-}" ] && [ -n "${CONDA_PREFIX:-}" ] && [ -x "$CONDA_PREFIX/bin/python" ] \
+   && (cd "$HERE" && "$CONDA_PREFIX/bin/python" -c 'import gsplat' >/dev/null 2>&1); then
+  echo "momasplat: using the active environment '$(basename "$CONDA_PREFIX")'." \
+       "Set MOMASPLAT_ENV to use another." >&2
+  cd "$HERE"
+  exec "$CONDA_PREFIX/bin/python" -m momasplat "$@"
+fi
+
 # ── 2. Otherwise find conda. ─────────────────────────────────────────────────────────────────
 # Same order as momasplat/config.py's find_conda() and install.py's, so all three agree.
 # $MOMASPLAT_CONDA is the escape hatch for an install in none of the usual places. The two
@@ -59,8 +76,15 @@ fi
 PY="$("$CONDA" run -n "$ENV_NAME" python -c 'import sys; print(sys.executable)' 2>/dev/null | tail -1 || true)"
 if [ -z "$PY" ] || [ ! -x "$PY" ]; then
   echo "momasplat: conda env '$ENV_NAME' not found (using $CONDA)." >&2
-  echo "           Create it and run \`python install.py\` -- see docs/install.md." >&2
-  echo "           (override the name with MOMASPLAT_ENV=<name>)" >&2
+  echo "           If you installed into an env with a different name, say which:" >&2
+  echo "               MOMASPLAT_ENV=<name> bin/momasplat $*" >&2
+  NAMES="$("$CONDA" env list 2>/dev/null | awk '!/^#/ && NF {print "               " $1}' \
+           | head -15 || true)"
+  if [ -n "$NAMES" ]; then
+    echo "           The environments on this machine:" >&2
+    echo "$NAMES" >&2
+  fi
+  echo "           Otherwise create it and run \`python install.py\` -- see docs/install.md." >&2
   exit 1
 fi
 cd "$HERE"
