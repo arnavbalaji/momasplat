@@ -1054,10 +1054,19 @@ def main() -> int:
     #     overwrite the OFFICIAL pycolmap bindings that the Sim(3) bridge and the object frame
     #     filter need -- the two-packages-one-import-name trap this release already works
     #     around by vendoring the pure-python one as `pycolmap_scene`.
-    #   ★ AND ONLY WHAT IS ACTUALLY IMPORTED. That requirements file also lists `tensorly` and
-    #     `splines`; both are ABSENT from this environment and nothing in object-gsplat imports
-    #     either at module level, so they are not installed. Measured, not copied.
-    run(PIP + ["tyro>=0.8.8", "viser", "nerfview", "scikit-learn", "torchmetrics[image]"])
+    #   ★ `splines` IS IN THIS LIST BECAUSE I TOOK IT OUT AND GENERATION BROKE, WHICH IS THE
+    #     REUSABLE PART. I dropped it on the grounds that nothing in object-gsplat imports it
+    #     -- true, and the wrong question. The importer is INSIDE nerfview:
+    #         nerfview/__init__.py -> render_panel.py -> import splines
+    #     and nerfview's own packaging does not declare it, so pip installed nerfview happily
+    #     and compute_centroids died on ModuleNotFoundError: No module named 'splines'.
+    #     ⇒ A DEPENDENCY OF A DEPENDENCY CAN BE MISSING EVEN WHEN PIP REPORTS SUCCESS. Scanning
+    #       our own source cannot see it; only importing the thing can, which is why
+    #       tools/check_missing_deps.py now executes the dynamic entry point for real.
+    #   `tensorly` is also in that requirements file and is NOT installed: with splines in
+    #   place, simple_trainer imports clean without it. Measured, not copied.
+    run(PIP + ["tyro>=0.8.8", "viser", "nerfview", "scikit-learn", "torchmetrics[image]",
+               "splines"])
     # --no-deps: these two are used from our patched checkouts, and their own pins would move torch.
     # Its CUDA submodules need our added #include <cstdint> / <float.h>; without them the
     # rasteriser does not compile against a current toolchain. Those are in the pinned commit.

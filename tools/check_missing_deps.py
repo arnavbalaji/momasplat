@@ -187,6 +187,45 @@ def seed_files():
     return files
 
 
+# ★ THE ONE GAP A STATIC WALK CANNOT CLOSE, FOUND 2026-12-04 THE SAME HOUR THIS SCRIPT WAS
+#   WRITTEN. The walk above reports what OUR files import. It said `splines` was not needed --
+#   correctly, nothing we ship imports it -- and generation then died on
+#       nerfview/__init__.py -> render_panel.py -> import splines
+#   i.e. a THIRD-PARTY package whose own metadata does not declare its own dependency, so pip
+#   installed nerfview without splines and nothing noticed. No amount of scanning our source
+#   can see that.
+#   ⇒ So the dynamic entry points are also IMPORTED FOR REAL, in a subprocess, which is exactly
+#     what the pipeline does to them. That is the test that cannot be fooled by bad metadata.
+IMPORT_CHECKS = [
+    # (file to exec, why it matters)
+    ("third_party/object-gsplat/examples/simple_trainer.py",
+     "the compositor and compute_centroids importlib-exec this to rebuild the splat Runner"),
+]
+
+
+def import_checks():
+    """Actually execute each dynamic entry point's imports. Returns a list of failures."""
+    import subprocess
+    fails = []
+    for rel, why in IMPORT_CHECKS:
+        f = os.path.join(HERE, rel)
+        if not os.path.isfile(f):
+            continue
+        code = (
+            "import importlib.util, sys\n"
+            f"sys.path.insert(0, {os.path.dirname(f)!r})\n"
+            f"s = importlib.util.spec_from_file_location('_depcheck', {f!r})\n"
+            "m = importlib.util.module_from_spec(s)\n"
+            "s.loader.exec_module(m)\n"
+        )
+        r = subprocess.run([sys.executable, "-c", code],
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            last = [l for l in (r.stderr or "").strip().splitlines() if l.strip()]
+            fails.append((rel, why, last[-1] if last else "exited %d" % r.returncode))
+    return fails
+
+
 def main():
     queue = seed_files()
     seen = set(queue)
@@ -219,18 +258,33 @@ def main():
         missing.append(m)
 
     scanned = len(seen)
-    if not missing:
+    rc = 0
+    if missing:
+        print(f"MISSING in {sys.prefix}  ({scanned} repo files walked):\n")
+        for m in missing:
+            print(f"  {m}")
+            for u in sorted(set(external[m]))[:3]:
+                print(f"      imported by {u}")
+        print("\nAdd these to the core dependency line in tools/_install_impl.py.")
+        rc = 1
+
+    fails = import_checks()
+    if fails:
+        print(f"\nDYNAMIC ENTRY POINT WILL NOT IMPORT in {sys.prefix}:\n")
+        for rel, why, err in fails:
+            print(f"  {rel}")
+            print(f"      {why}")
+            print(f"      {err}")
+        print("\nThis is what the pipeline does at runtime, so this is a hard failure. If the\n"
+              "missing module is not imported by anything we ship, it is a dependency a\n"
+              "third-party package failed to declare -- install it explicitly.")
+        rc = 1
+
+    if rc == 0:
         print(f"every third-party module the pipeline imports resolves in {sys.prefix}")
         print(f"  {scanned} repo files walked, {len(external)} distinct third-party modules")
-        return 0
-
-    print(f"MISSING in {sys.prefix}  ({scanned} repo files walked):\n")
-    for m in missing:
-        print(f"  {m}")
-        for u in sorted(set(external[m]))[:3]:
-            print(f"      imported by {u}")
-    print("\nAdd these to the core dependency line in tools/_install_impl.py.")
-    return 1
+        print(f"  {len(IMPORT_CHECKS)} dynamic entry point(s) imported successfully")
+    return rc
 
 
 if __name__ == "__main__":
