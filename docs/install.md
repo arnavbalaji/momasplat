@@ -60,26 +60,34 @@ cd ../..
 Tiago robot assets, which generation renders. Add `--accept-conda-tos --accept-nvidia-eula
 --accept-dataset-tos` to run it unattended; see `./setup.sh --help` for the rest.
 
-!!! warning "Install torch yourself — `setup.sh` only pins it with `--new-env`"
-    The pinned `torch==2.6.0+cu124` lives inside `if [ "$NEW_ENV" = true ]` in `setup.sh`, so it
-    is installed **only** when you let that script create its own `behavior` environment. You
-    created the environment above, so that step is skipped — and `isaacsim`, which asks for
-    nothing more specific than `torch>=2.5.1`, then pulls the newest torch there is. Measured on
-    a clean run of exactly these commands: **torch 2.14.1+cu130, with
-    `torch.cuda.is_available()` False**, because cu130 wheels cannot drive a CUDA 12.x
-    installation.
+### Expect the wrong torch, and fix it
 
-    So install the pin yourself. Either order works — `isaacsim` is satisfied by 2.6.0, so doing
-    it first means pip leaves it alone:
+`setup.sh` exits 0 and leaves **the wrong torch behind** — not sometimes, every time you follow
+the order above. The pinned `torch==2.6.0+cu124` lives inside `if [ "$NEW_ENV" = true ]` in
+`setup.sh`, so it is installed **only** when you let that script create its own `behavior`
+environment. You created the environment yourself, so that step is skipped, and `isaacsim` —
+which asks for nothing more specific than `torch>=2.5.1` — pulls the newest torch there is.
 
-    ```bash
-    python -m pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124 \
-        --index-url https://download.pytorch.org/whl/cu124
-    ```
+Measured on a clean run of exactly these commands: **torch 2.14.1+cu130, with
+`torch.cuda.is_available()` False**, because cu130 wheels cannot drive a CUDA 12.x installation.
 
-    `install.py` installs it for you if torch is missing, and refuses with this explanation if
-    the wrong one is already there. Correcting it after Isaac is installed is safe — verified:
-    `omnigibson` still imports and `torch.cuda.is_available()` comes back True.
+```bash
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+# if this is not 2.6.0+cu124 True:
+python install.py --fix-torch        # installs the pin, then carries on with the install
+```
+
+`install.py` refuses to build anything on a torch it was not pinned against, and names that
+flag when it does. Correcting torch *after* Isaac is installed is safe — verified: `omnigibson`
+still imports and `torch.cuda.is_available()` comes back True.
+
+Doing it by hand works just as well, and either order is fine — `isaacsim` is satisfied by
+2.6.0, so installing the pin *before* `setup.sh` means pip leaves it alone:
+
+```bash
+python -m pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124 \
+    --index-url https://download.pytorch.org/whl/cu124
+```
 
 !!! note "Using BEHAVIOR-1K's own environment instead"
     `./setup.sh --new-env ...` creates one called `behavior`. That works too — set
