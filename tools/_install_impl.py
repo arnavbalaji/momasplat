@@ -429,9 +429,22 @@ def ensure_cuda_toolkit() -> str:
         #       cuda_fp16.h:4100:10: fatal error: nv/target: No such file or directory
         #   on a machine where that header IS installed, three directories away. Pin all three
         #   to the same minor or they do not agree about where headers live.
+        # ★★★ AND `cuda-cudart` ITSELF MUST BE PINNED, NOT JUST `cuda-cudart-dev`. The list
+        #   above used to omit it and the install died one package short. MEASURED 2026-12-04
+        #   on a genuinely fresh env built from a clone:
+        #       cuda-cudart-dev  12.4.127   installs lib/libcudart.so -> libcudart.so.12.4.127
+        #       cuda-cudart      12.9.79    FLOATED (pulled in by cuda-version 12.9)
+        #   -- so the dev package's `.so` symlink points at a 12.4 file that the 12.9 runtime
+        #   never provides. The symlink DANGLES, and every CUDAExtension build dies at the LINK
+        #   step with
+        #       compiler_compat/ld: cannot find -lcudart: No such file or directory
+        #   while `find` happily shows three libcudart files in the env. Pinning this one line
+        #   takes fused-ssim from "failed-wheel-build-for-install" to "Successfully built".
+        #   ⇒ SAME LESSON AS cuda-cccl ABOVE, one package further: pin the WHOLE set to one
+        #     minor. A `-dev` package is only as good as the runtime it points at.
         run([conda, "install", "-p", sys.prefix, "-c", "nvidia", "-y"]
             + ["cuda-nvcc=" + CUDA_SERIES, "cuda-cudart-dev=" + CUDA_SERIES,
-               "cuda-cccl=" + CUDA_SERIES])
+               "cuda-cudart=" + CUDA_SERIES, "cuda-cccl=" + CUDA_SERIES])
         nvcc = have("nvcc")
         if not nvcc and not DRY:
             sys.exit("install.py: installed cuda-nvcc and still cannot find nvcc under\n"
@@ -1014,8 +1027,14 @@ def main() -> int:
     #     pip is choosing; it does not revisit one that is already good enough.
     #     This must also stay AHEAD of the CUDA builds below, so the extensions are compiled
     #     against the numpy they will be imported beside.
+    #   ★ natsort IS THE SAME STORY AGAIN, FOUND 2026-12-04 BY GENERATING FROM A CLONE.
+    #     `from natsort import natsorted` is a direct import of h5_utils.py, compute_cam_delta.py
+    #     and ik_pipeline_with_rotation.py -- i.e. the generation path -- and NOTHING installed
+    #     it. It is in env/requirements-freeze.txt, which this installer does not read, and the
+    #     development environment has had it for years, so generation ran here and died in a
+    #     clone-built env with ModuleNotFoundError: No module named 'natsort'.
     print("\n== core python dependencies ==")
-    run(PIP + ["numpy<2", "h5py", "hydra-core", "omegaconf", "wandb"])
+    run(PIP + ["numpy<2", "h5py", "hydra-core", "omegaconf", "wandb", "natsort"])
     ensure_numpy1()
 
     print("\n== splatting and scene reconstruction ==")
