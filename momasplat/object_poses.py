@@ -515,7 +515,7 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
                       ("..." if len(_drop) > 6 else ""))
             R_cands = _keep
         else:
-            print(f"[momasplat] ★ WARNING: {demo}: EVERY candidate rotation faces a side the "
+            print(f"[momasplat] warning: {demo}: every candidate rotation faces a side the "
                   "object reconstruction never observed (nearest BA camera > "
                   f"{_OBS_MAX:.0f} deg for all of them). The object will render as a smear "
                   "whatever is chosen. Keeping all candidates so the placement still runs, but "
@@ -542,14 +542,12 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
             break
     if not any(n == "as reconstructed" for n, _ in chosen):
         chosen.append(("as reconstructed", np.eye(3)))
-    # ★ EVERY candidate gets the SAME search, SCALE INCLUDED. The scale sweep below used to be
-    # applied only to the winner of the cheap screen, so a candidate's reported score depended
-    # on which OTHER candidates happened to be in the list. MEASURED on real demo_59: the
-    # identity rotation scores 0.844 beside the upright candidates and 0.899 alone, and the
-    # pipeline therefore shipped the 0.874 rotation because the better one was never given a
-    # scale sweep. That is this file's own rule -- screen with the proxy, DECIDE with the
-    # quantity that propagates -- broken a second time, one level deeper than the first.
-    # A COARSE scale grid here makes the comparison fair; the winner still gets the fine sweep.
+    # Every candidate gets the same search, scale included. The scale sweep used to be applied
+    # only to the winner of the cheap screen, so a candidate's score depended on which other
+    # candidates happened to be in the list: on real demo_59 the identity rotation scored 0.844
+    # beside the upright candidates and 0.899 alone, so the pipeline shipped the worse rotation
+    # because the better one was never given a sweep. A coarse scale grid here makes the
+    # comparison fair; the winner still gets the fine sweep.
     K_SCREEN = np.linspace(0.65, 1.40, 6)
     for name, R in chosen:
         bi_, ba_, bb_, sh_, sc_ = place_with(R, n_coarse=21, refines=1, k_grid=K_SCREEN)
@@ -791,12 +789,13 @@ def build(cfg: dict, demo: str, out: str | None = None) -> str:
         print(f"[momasplat] {demo}: scene_up lies {_off:.1f} deg from the direction the RECORDED "
               f"object stands in the gauge frame (scene_up {_ang:.1f} deg, mask {_mang:.1f} deg)")
         if _off > 30.0:
-            print(f"[momasplat] ★ WARNING: `scene_up` is {_off:.1f} deg from the direction the "
-                  "RECORDED object actually stands in this frame, so it is probably WRONG. "
-                  "Everything below inherits it and the placement cannot be trusted. Derive it "
-                  "from FULL camera poses (obs/cam_pose carries a quaternion), not from camera "
-                  "centres -- a drive is nearly collinear, so centres leave rotation about the "
-                  "drive axis unconstrained. See CLAUDE.md, 2026-11-26.")
+            print(f"[momasplat] warning: `scene_up` is {_off:.1f} deg from the direction the "
+                  "recorded object actually stands in this frame, so it is probably wrong. "
+                  "Everything below inherits it and the placement cannot be trusted.")
+            print("[momasplat]   Re-derive it with:  momasplat scene-up --domain "
+                  "<your reconstruction config>")
+            print("[momasplat]   Good trees read 0.1-3.6 deg here; a known-bad value read "
+                  "57.0 deg and held the placement at IoU 0.39.")
     except Exception as _e:                      # a diagnostic must never break the placement
         print(f"[momasplat] {demo}: could not check scene_up against the image ({_e})")
 

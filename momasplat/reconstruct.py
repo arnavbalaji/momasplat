@@ -45,10 +45,9 @@ def _find_conda(configured):
 
 
 def load(domain: str) -> dict:
-    # ★ ACCEPT THE CONFIG'S OWN STEM AS WELL AS THE SHORT NAME. The configs are called
-    #   `recon_sim.yaml` and the docs say `--domain <config>`, so a reader very reasonably
-    #   types `--domain recon_sim` -- which used to build `recon_recon_sim.yaml` and raise a
-    #   bare FileNotFoundError traceback. Both spellings now work.
+    # Accept the config's own stem as well as the short name: the files are called
+    # `recon_sim.yaml`, so `--domain recon_sim` is a reasonable thing to type and used to build
+    # `recon_recon_sim.yaml`.
     if domain.startswith("recon_"):
         domain = domain[len("recon_"):]
     path = os.path.join(CONFIGS, f"recon_{domain}.yaml")
@@ -94,14 +93,12 @@ def _env(cfg: dict) -> dict:
     # fails.
     if cfg.get("nav_all_clips"):
         e["MOMA_NAV_ALL_CLIPS"] = "1"
-    # ★★★★★ THE CAPTURE'S OWN INTRINSICS MUST REACH COLMAP. `reconstruct_sparse.sh` falls back
-    # to a HARDCODED "1507.21, 1508.42, 960, 540" and the mapper runs with
+    # The capture's own intrinsics must reach COLMAP. `reconstruct_sparse.sh` falls back to a
+    # hardcoded "1507.21, 1508.42, 960, 540" and the mapper runs with
     # --Mapper.ba_refine_focal_length 0, so a capture whose focal differs is reconstructed with
-    # the wrong camera and can never correct it. MEASURED on this box: runs/scratch_sim_v2 was
-    # built through this CLI and its scene model carries fx 1507.21 against its own
-    # intrinsics.json's 1554.66 -- 3.1% off -- while runs/scratch_sim_full, whose scene step was
-    # launched by hand with COLMAP_CAM_PARAMS exported, carries 1554.87. The CLI wrote
-    # intrinsics.json in both cases and passed it to nobody.
+    # the wrong camera and can never correct it. One of our own trees came out 3.1% off this
+    # way: the CLI wrote intrinsics.json and passed it to nobody. A wrong focal costs ~4 dB of
+    # splat PSNR and bends the camera cloud out of plane, which breaks `scene-up` as well.
     if "COLMAP_CAM_PARAMS" not in e:
         _k = cfg.get("intrinsics")
         if not _k:
@@ -372,14 +369,15 @@ def _stamp_tree(cfg: dict) -> None:
 
 
 def _check_object_weights() -> str:
-    """The VGGT tracker checkpoint the object stage's bundle adjustment loads.
+    """Check for the VGGT tracker checkpoint the object bundle adjustment loads.
 
-    ★ SAME SHAPE AS THE SEGMENTATION WEIGHTS, FOUND THE SAME WAY (2026-12-03, running
-      `--step object` from a clone): `Fastvggt/eval/eval_custom_colmap.py` runs with
-      third_party/Fastvggt as its cwd and loads `ckpt/model_tracker_fixed_e20.pt` by RELATIVE
-      path. It is 4.7 GB, so no repository carries it -- and until that day nothing fetched it
-      either, so it existed ONLY in a sibling checkout outside the release. Every object
-      reconstruction here worked and no reader could run one.
+    ``Fastvggt/eval/eval_custom_colmap.py`` runs with ``third_party/Fastvggt`` as its working
+    directory and loads ``ckpt/model_tracker_fixed_e20.pt`` by relative path. It is 4.7 GB, so
+    no repository carries it, and it lives under ``third_party/`` -- per checkout, not per
+    environment. Without it the stage dies after the frame filter has already run.
+
+    Returns:
+        An explanation to print, or ``""`` when the checkpoint is present.
     """
     rel = os.path.join("third_party", "Fastvggt", "ckpt", "model_tracker_fixed_e20.pt")
     full = os.path.join(HERE, rel)
@@ -400,20 +398,19 @@ def _check_object_weights() -> str:
 
 
 def _check_segment_weights() -> str:
-    """The SAM-2 / GroundingDINO weights the segmentation stage loads, or an explanation.
+    """Check for the SAM-2 and GroundingDINO weights the segmentation stage loads.
 
-    ★ WHY THIS IS A PRE-FLIGHT. `grounded_sam2_local_multiclass.py` runs with
-      third_party/Grounded-SAM-2 as its working directory and loads
-      `checkpoints/sam2.1_hiera_large.pt` by RELATIVE path. With the weights absent the stage
-      dies on `FileNotFoundError: checkpoints/sam2.1_hiera_large.pt` inside
-      scene_logs/segmentation/00_gsam_extraction.log, while the CLI prints only
-      "step segment FAILED rc=1" -- so the reader has to find a stage log to learn that a
-      2.5 GB download is missing. Measured 2026-12-03 by running the stage from a second
-      checkout that install.py had never been run in.
-    ★ AND THE WEIGHTS ARE PER-CHECKOUT, NOT PER-ENVIRONMENT: they live under third_party/, so a
-      working environment plus a fresh clone is exactly this failure.
-    The same three files are install.py's WEIGHTS list; `momasplat check` is the authority, and
-    this is here so the expensive stage refuses early rather than after it has started.
+    ``grounded_sam2_local_multiclass.py`` loads ``checkpoints/sam2.1_hiera_large.pt`` by
+    relative path. Absent, the stage dies inside a stage log while the CLI prints only
+    "step segment FAILED rc=1", so the reader has to go find that log to learn a 2.5 GB
+    download is missing. The weights live under ``third_party/``, so a working environment plus
+    a fresh clone is exactly this failure.
+
+    The same three files are ``install.py``'s weights list; ``momasplat check`` is the
+    authority, and this exists so an expensive stage refuses early.
+
+    Returns:
+        An explanation to print, or ``""`` when all three are present.
     """
     need = [
         os.path.join("third_party", "Grounded-SAM-2", "checkpoints", "sam2.1_hiera_large.pt"),
@@ -779,10 +776,9 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
     # deletes a stage's outputs, while resuming with track/scene/object is additive and is the
     # normal way to continue after the mask-verification stop.
     if "prep" in steps or force:
-        # ★ RUN IT ON A DRY RUN TOO. `--dry-run --step prep` against a live tree used to print
-        #   the extraction command and exit 0, while the real run refuses with rc=2 -- so the
-        #   one case where a dry run matters most was the one it got wrong. It writes nothing
-        #   in dry mode; the refusal is the same, and so is the exit code.
+        # Run on a dry run too: `--dry-run --step prep` against a live tree used to print the
+        # extraction command and exit 0 while the real run refused, so the one case where a dry
+        # run matters most was the one it got wrong. It writes nothing in dry mode.
         _guard_inplace(cfg, steps, force, dry=dry)
 
     for s in steps:
@@ -825,11 +821,10 @@ def run(domain: str, step: str, dry: bool = False, gpu: str | None = None,
             print(f"[momasplat] raw  {raw}")
             print(f"[momasplat] out  {out}")
             print("[momasplat] $ " + " ".join(cmd))
-            # ★ CHECK THE INPUT BEFORE SPENDING AN HOUR ON IT. prep's own script prints
-            #   "[skip] all outputs already present" and EXITS 0 when it finds nothing to do,
-            #   so an empty raw/ is indistinguishable from a finished run -- the silent-success
-            #   failure this pipeline keeps getting caught by. This is also the very first
-            #   command a new reader runs, with a data root they have only just created.
+            # Check the input before spending an hour on it. prep's own script prints
+            # "[skip] all outputs already present" and exits 0 when it finds nothing to do, so
+            # an empty raw/ is indistinguishable from a finished run. This is also the first
+            # command a new reader runs, against a data root they have just created.
             problem = _check_prep_inputs(raw)
             if problem:
                 print(problem)

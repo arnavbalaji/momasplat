@@ -80,22 +80,18 @@ def find_conda(configured=None) -> str:
 
 
 def env_name() -> str:
-    """The conda environment every shelled-out stage runs in.
+    """Name the conda environment every shelled-out stage runs in.
 
-    ★ MOMASPLAT_ENV WAS HONOURED BY `bin/momasplat` AND BY NOTHING ELSE, while
-      docs/install.md told readers that BEHAVIOR-1K's `--new-env` (which creates `behavior`)
-      works if they "set MOMASPLAT_ENV=behavior and everything here uses it". It did not:
-      `env_name`, `ik_conda_env` and `gsplat_env` were the literal string in the YAML, so
-      every stage would have run `conda run -n momasplat_gen` against an env that does not
-      exist. The configs now say `${env}` and this is what fills it.
+    The configs say ``${env}`` and this fills it, so ``MOMASPLAT_ENV`` reaches the stages and
+    not just ``bin/momasplat``. It has to agree with that wrapper, which runs in whatever
+    environment is active: returning a literal name would split the two apart, with the CLI in
+    one environment and every stage it shells out to in another that may not exist. The
+    interpreter is necessarily a pipeline environment by the time this is called, since the
+    CLI's own imports came from it.
 
-    ★ AND IT MUST AGREE WITH `bin/momasplat`, WHICH NOW USES THE ACTIVE ENVIRONMENT.
-      That wrapper was changed 2026-12-03 to run in an active env whose name is not
-      `momasplat_gen` (it silently switched before), so returning the literal name here would
-      split the two apart: the CLI would run in `myenv` and every stage it shells out to would
-      run `conda run -n momasplat_gen`, which on that machine does not exist. The interpreter
-      is necessarily a pipeline environment by the time this is called -- the CLI's own imports
-      came from it -- so it is the right answer when nothing more specific is given.
+    Returns:
+        ``MOMASPLAT_ENV`` if set, else the active conda environment's name, else
+        ``"momasplat_gen"``.
     """
     from_env = os.environ.get("MOMASPLAT_ENV")
     if from_env:
@@ -106,27 +102,27 @@ def env_name() -> str:
 
 
 def resolve_root(cfg: dict) -> dict:
-    """Apply MOMASPLAT_ROOT and refuse a root that is not there. Mutates and returns cfg.
+    """Apply ``MOMASPLAT_ROOT`` and refuse a root that is not there.
 
-    ★ `root` is the DATA root -- where captures and runs live -- and it is the one value in
-      these configs that cannot be right for two different machines. MOMASPLAT_ROOT overrides
-      it so a reader does not have to edit eleven YAML files, while an unset variable leaves
-      the config's own value untouched (so existing checkouts keep working unchanged).
+    ``root`` is the data root -- where captures and runs live -- and the one value in these
+    configs that cannot be right on two machines. The environment variable overrides it so a
+    reader need not edit eleven YAML files; unset, the config's own value is left alone. Both
+    the generation and reconstruction loaders call this, because when only one of them did, a
+    reader who set the variable and ran the first quickstart command silently got our paths.
 
-    ★ THIS IS SHARED BECAUSE IT WAS NOT, AND RECONSTRUCTION SILENTLY IGNORED THE VARIABLE.
-      `config.load` honoured MOMASPLAT_ROOT and `reconstruct.load` did not, so a reader who
-      set it and ran the FIRST command in the quickstart got our paths instead of theirs --
-      with no warning, because `${root}` expanded happily to the config's own value. Same
-      reasoning as find_conda living here: one implementation, two entry points.
+    Args:
+        cfg: A loaded config, mutated in place.
+
+    Returns:
+        The same dict.
     """
     from_env = os.environ.get("MOMASPLAT_ROOT")
     shipped = cfg["root"]
     cfg["root"] = from_env or shipped
     if not os.path.isdir(cfg["root"]):
-        # ★ SAY WHOSE PATH IT IS. Every shipped config carries `root: /data-local/arnavb21`,
-        #   the machine this was built on, so a reader who has not set MOMASPLAT_ROOT is told
-        #   that a stranger's directory is missing and has no way to know it came from us
-        #   rather than from something they did.
+        # Say whose path it is: every shipped config carries the machine this was built on, so
+        # a reader who has not set MOMASPLAT_ROOT would otherwise be told that a stranger's
+        # directory is missing with no way to know it came from us.
         whose = ("" if from_env else
                  "\n  That is the value this config SHIPPED with -- the machine this was built\n"
                  "  on, not yours. Nothing is wrong with your checkout.")
@@ -161,10 +157,10 @@ def load(domain: str, overrides: dict | None = None, run_name: str | None = None
     layer, not a third domain -- every domain difference still lives in real.yaml / sim.yaml.
     """
     if domain not in ("sim", "real"):
-        # ★ THE LIKELY MISTAKE IS NAMING A VARIANT OR A RECONSTRUCTION CONFIG HERE, and the
-        #   bare "must be sim or real" does not say so. I made this error myself: a variant is
-        #   the same domain against different artefacts, so it goes in --variant, and the
-        #   recon_* files are `reconstruct --domain` values. Say which the name looks like.
+        # The likely mistake is naming a variant or a reconstruction config here, and a bare
+        # "must be sim or real" does not say so. A variant is the same domain against different
+        # artefacts, so it belongs in --variant, and the recon_* files are `reconstruct
+        # --domain` values. Say which one the name looks like.
         _files = os.listdir(CONFIGS)
         msg = [f"momasplat: --domain must be 'sim' or 'real', got {domain!r}."]
         # Test the recon_ prefix FIRST: `recon_sim.yaml` is itself a file, so the variant

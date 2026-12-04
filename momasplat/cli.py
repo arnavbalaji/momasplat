@@ -65,13 +65,10 @@ def _gen(args):
               "`ls` its directory and point `scene_checkpoint` at the newest)")
         return 2
 
-    # ★ A SCENE SPLAT CAN EXIST, PASS EVERY OTHER GATE, AND STILL RENDER BLACK. Checkpoints
-    #   taken while densification is still running land immediately after an opacity reset,
-    #   before the model regrows, so their maximum alpha is ~2%. Measured 2026-11-09: 45 of the
-    #   77 scene checkpoints on this box are collapsed, i.e. this is the COMMON case. `verify`
-    #   cannot see it -- it measures the distance from the rendered object to the nearest robot
-    #   pixel and is blind to appearance -- so a full run once completed, passed everything and
-    #   produced unusable video. Refuse before spending the GPU hours, not after.
+    # A scene splat can exist, pass every other gate and still render black: a checkpoint taken
+    # while densification is running lands just after an opacity reset, so its maximum alpha is
+    # ~2%. That is the common case, not a rare one, and `verify` is blind to it because it
+    # measures geometry rather than appearance. Refuse before spending the GPU hours.
     dead_splat, splat_msg = _splat_health(cfg.get("scene_checkpoint"))
     if dead_splat:
         print(f"[momasplat] ERROR: {splat_msg}")
@@ -84,18 +81,18 @@ def _gen(args):
     if splat_msg:
         print(f"[momasplat] {splat_msg}")
 
-    # ★ STALE GAUGE. Every derived artefact below lives in the scene COLMAP's arbitrary gauge,
-    #   so a re-run of the scene step invalidates all of them while leaving every path valid.
+    # Every derived artefact below lives in the scene COLMAP's arbitrary gauge, so re-running
+    # the scene step invalidates all of them while leaving every path valid.
     stale = _stale_gauge(cfg)
     if stale:
-        print("[momasplat] ★ WARNING: the scene COLMAP model is NEWER than artefacts derived "
+        print("[momasplat] warning: the scene COLMAP model is newer than artefacts derived "
               "from it. If you re-ran the scene step, these are in a gauge that no longer "
               "exists:")
         for key, path, how, hrs in stale:
             print(f"[momasplat]   {key}  ({hrs:.1f} h older)  {path}")
             print(f"[momasplat]       rebuild with:  momasplat {how}")
-        print("[momasplat] ★ There is no transform that rescues these. Two reconstructions of "
-              "the same images")
+        print("[momasplat]   No transform rescues these. Two reconstructions of the same "
+              "images")
         print("[momasplat]   differing only in the COLMAP camera are not related by a "
               "similarity -- fitting one")
         print("[momasplat]   gives a 36 deg median rotation residual, because a focal error is "
@@ -103,16 +100,12 @@ def _gen(args):
         print("[momasplat] Also re-derive the scene vertical and scale, which are gauge-bound "
               "too:")
         print("[momasplat]       momasplat scene-up --domain <your reconstruction config>")
-        # ★ WARNS, DOES NOT REFUSE, AND THE REASON IS A CALIBRATION FAILURE WORTH KEEPING.
-        #   The first version of this returned rc=2, and it FIRED ON configs/sim.yaml -- the
-        #   shipped, known-good live-tree config -- because that tree's COLMAP model was written
-        #   12-22 h AFTER the artefacts derived from it, in the same build session. Mtime cannot
-        #   tell a re-saved model from a re-gauged one, so a blocking check on mtime refuses
-        #   known-good work. Calibrating on a known positive is what caught it, as it has every
-        #   other time on this project.
-        #   ⇒ MOMASPLAT_STRICT_GAUGE=1 makes it blocking for anyone who wants that.
-        print("[momasplat] ★ This is an mtime check, so it cannot tell a re-SAVED model from a "
-              "re-GAUGED one.")
+        # Warns rather than refuses. A blocking version of this fired on the shipped,
+        # known-good config, because that tree's COLMAP model was saved hours after the
+        # artefacts derived from it within one build session. An mtime cannot tell a re-saved
+        # model from a re-gauged one. MOMASPLAT_STRICT_GAUGE=1 makes it blocking.
+        print("[momasplat]   This is an mtime check, so it cannot tell a re-saved model from "
+              "a re-gauged one.")
         print("[momasplat]   If you have not re-run the scene step, it is a false alarm and you "
               "can ignore it.")
         print("[momasplat]   Set MOMASPLAT_STRICT_GAUGE=1 to make this refuse instead of warn.")
@@ -267,22 +260,24 @@ def _splat_health(ck):
 
 
 def _stale_gauge(cfg) -> list:
-    """Artefacts that predate the scene COLMAP model they are expressed in.
+    """Find artefacts that predate the scene COLMAP model they are expressed in.
 
-    ★★★★★ A NEW SCENE COLMAP IS A NEW ARBITRARY GAUGE, AND NOTHING DERIVED FROM THE OLD ONE
-      TRANSFERS. `scene_poses`, the odometry->scene Sim(3), the object-pose npz and the object
-      checkpoint itself (the object splat is trained in the SCENE frame) are all expressed in it.
-      Re-run the scene step and every one of them is silently wrong while every path still
-      exists and every file still loads.
+    A new scene COLMAP is a new arbitrary gauge, and nothing derived from the old one
+    transfers: ``scene_poses``, the odometry-to-scene Sim(3), the object-pose npz and the
+    object checkpoint itself are all expressed in it. Re-run the scene step and every one is
+    silently wrong while every path still exists and every file still loads. No transform
+    rescues them -- two reconstructions of the same images differing only in the COLMAP camera
+    are not related by a similarity, since a focal error is projective rather than rigid.
 
-      This is not a hypothetical. Two reconstructions of the SAME images differing only in the
-      COLMAP camera are NOT related by a similarity transform -- fitting one gave a median
-      rotation residual of 36.4 deg, because a focal error is a depth-dependent projective
-      distortion. So there is no transform that rescues a stale artefact; it has to be rebuilt.
+    Mtime is a weak signal, which is why this warns about the one thing it can see rather than
+    claiming to verify the gauge.
 
-      Mtime is a weak signal, which is exactly why this warns about the one thing it can see
-      rather than pretending to verify the gauge. It is the check that was missing when a
-      placement was scored against an npz written two hours before the fix that invalidated it.
+    Args:
+        cfg: A loaded generation config.
+
+    Returns:
+        List of ``(config key, path, rebuild command, hours older)``, empty when nothing looks
+        stale.
     """
     import glob as _glob
 
@@ -700,6 +695,69 @@ def _object_poses(args):
     return 0
 
 
+def _new_variant(args):
+    """Write a generation config for a tree the reader reconstructed themselves.
+
+    `reconstruct` builds a tree and `generate` reads a generation config; nothing connected
+    the two, so the quickstart sent a reader who had just built their own tree back to
+    `--domain sim`, which is OUR live-tree config. This resolves the paths from the
+    reconstruction config instead.
+    """
+    from . import reconstruct as _rc
+    from . import new_variant as _nv
+
+    recon_name = args.recon[len("recon_"):] if args.recon.startswith("recon_") else args.recon
+    cfg = _rc.load(recon_name)
+    domain = cfg.get("domain")
+    if domain not in ("sim", "real"):
+        raise SystemExit(f"momasplat: configs/recon_{recon_name}.yaml has domain={domain!r}; "
+                         "it must be 'sim' or 'real'.")
+    name = args.name or recon_name
+    demo = args.demo or cfg.get("default_demo")
+    if not demo:
+        raise SystemExit("momasplat new-variant: --demo is required (the demo you will "
+                         "generate from; it names the scene-pose and bridge files).")
+
+    out = os.path.join(_nv.CONFIGS, f"{name}.yaml")
+    if os.path.exists(out) and not args.force:
+        raise SystemExit(f"momasplat: {out} exists already. Pass --force to overwrite it.")
+
+    vals, missing, notes = _nv.resolve(cfg, demo, name)
+    gauge, gnote = _nv.derive_gauge(cfg)
+    vals.update(gauge)
+    vals["_domain"], vals["_variant"] = domain, name
+
+    text = _nv.render(vals, recon_name, demo, gnote)
+    if args.dry_run:
+        print(text)
+        return 0
+    with open(out, "w") as f:
+        f.write(text)
+    print(f"[momasplat] wrote {out}")
+    for n in notes:
+        print(f"[momasplat] note: {n}")
+    if "scene_units_per_metre" not in vals:
+        print("[momasplat] warning: scene_units_per_metre is NOT set in this config, so it "
+              f"inherits configs/{domain}.yaml's value -- which belongs to a DIFFERENT "
+              "reconstruction. Every COLMAP model has its own arbitrary gauge: our real domain "
+              "config says 9.71 and the from-scratch real tree measures 16.97.")
+        print("[momasplat]   Measure yours -- `object-poses` prints the object height it "
+              "solves in scene units -- and set it before generating novel viewpoints.")
+    if missing:
+        print(f"[momasplat] {len(missing)} path(s) are not on disk yet, so they were left out:")
+        for k, _p, who in missing:
+            print(f"[momasplat]   {k:18} <- {who}")
+        print("[momasplat] Re-run this once those stages have finished.")
+    print()
+    print("Next:")
+    print(f"    momasplat bridge       --domain {domain} --variant {name} --demo {demo} "
+          "--offset <N> --scale <u/m>")
+    print(f"    momasplat object-poses --domain {domain} --variant {name} --demo {demo}")
+    print(f"    momasplat generate     --domain {domain} --variant {name} --demo {demo} "
+          "--samples 4 --gpu 0")
+    return 0
+
+
 def _scene_up(args):
     """Derive scene_up + scene_units_per_metre from the scene COLMAP's nav cameras.
 
@@ -837,6 +895,19 @@ def main(argv=None):
     op.set_defaults(fn=_object_poses)
     b.set_defaults(fn=_bridge_cmd)
 
+    nv = sub.add_parser("new-variant",
+                        help="write a generation config for a tree you reconstructed "
+                             "(run this after `reconstruct --step object`)")
+    nv.add_argument("--recon", required=True,
+                    help="the reconstruction config that built the tree, e.g. scratch_sim_v2")
+    nv.add_argument("--demo", help="the demo you will generate from")
+    nv.add_argument("--name", help="variant name, i.e. configs/<name>.yaml "
+                                   "(default: the reconstruction config's own name)")
+    nv.add_argument("--force", action="store_true", help="overwrite an existing config")
+    nv.add_argument("--dry-run", action="store_true", dest="dry_run",
+                    help="print the config instead of writing it")
+    nv.set_defaults(fn=_new_variant)
+
     su = sub.add_parser("scene-up",
                         help="derive scene_up + scene_units_per_metre for a rebuilt scene "
                              "(run this after `reconstruct --step scene`)")
@@ -861,12 +932,11 @@ def main(argv=None):
     try:
         return a.fn(a)
     except FileNotFoundError as e:
-        # ★ ONE HANDLER RATHER THAN A GUARD PER COMMAND. Every command reads artefacts named
-        #   by a config, and a missing one gave a 12-line traceback ending in `[Errno 2]` on
-        #   an absolute path -- which says nothing about WHICH stage makes that file. The
-        #   usual cause is simply an earlier stage not run yet, or MOMASPLAT_ROOT pointing at
-        #   a root that holds someone else's reconstruction. Both are fixed by a sentence.
-        #   Covers commands added later for free; MOMASPLAT_TRACEBACK=1 restores the trace.
+        # One handler rather than a guard per command. Every command reads artefacts named by
+        # a config, and a missing one otherwise gives a traceback ending in `[Errno 2]` on an
+        # absolute path, which says nothing about which stage writes that file. The usual cause
+        # is an earlier stage not run yet, or MOMASPLAT_ROOT pointing at someone else's
+        # reconstruction. MOMASPLAT_TRACEBACK=1 restores the trace.
         if os.environ.get("MOMASPLAT_TRACEBACK") == "1":
             raise
         miss = getattr(e, "filename", None) or str(e)

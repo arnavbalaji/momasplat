@@ -16,6 +16,7 @@ momasplat reconstruct --domain <config> --step track     # track the mask throug
 momasplat reconstruct --domain <config> --step scene     # scene COLMAP + Gaussian splat
 momasplat scene-up    --domain <config>                  # scene vertical + metric scale
 momasplat reconstruct --domain <config> --step object    # object reconstruction + alignment
+momasplat new-variant --recon  <config> --demo <demo>   # write the generation config for it
 ```
 
 `--step all` runs them in order, stopping at the mask check. `--force` clears a stage's outputs
@@ -113,5 +114,6 @@ Everything here has a working default; these are the overrides.
 | scene | scene COLMAP + splat | median reprojection error; splat opacity |
 | scene-up | scene vertical, metric scale | it refuses if the camera cloud is not planar |
 | object | object reconstruction, alignment | cameras shared with the scene (needs ≥ 4) |
+| new-variant | `configs/<name>.yaml` for your tree | that it did not warn about an inherited scale |
 | object-poses | object trajectory | overlap against the recorded mask, plus the overlay |
 | generate | novel-viewpoint demonstrations | coverage, gap, signed vertical — then look |

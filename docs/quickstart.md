@@ -60,20 +60,36 @@ momasplat scene-up    --domain <config>                   # paste its two values
 momasplat reconstruct --domain <config> --step object
 ```
 
-## 4. Place the object
+## 4. Point generation at your tree
+
+`reconstruct` builds a tree; `generate` reads a *generation* config. One command writes that
+config for you, resolving every path from the reconstruction config and checking it is on disk:
 
 ```bash
-momasplat bridge       --domain sim --demo demo_8 --offset <N> --scale <u/m>
-momasplat object-poses --domain sim --demo demo_8
+momasplat new-variant --recon <config> --demo demo_8       # writes configs/<config>.yaml
+```
+
+It derives the scene vertical and scale where it can, picks a scene checkpoint that is not
+opacity-collapsed, and names anything a later stage has not written yet instead of omitting it
+silently. `--dry-run` prints the config without writing it.
+
+Everything after this takes `--variant <name>`. Without it you are running against *our*
+configs, not yours.
+
+## 5. Place the object
+
+```bash
+momasplat bridge       --domain sim --variant <name> --demo demo_8 --offset <N> --scale <u/m>
+momasplat object-poses --domain sim --variant <name> --demo demo_8
 ```
 
 `object-poses` prints an overlap score and writes an overlay — recorded mask green, placed model
 red. Look at it before going further.
 
-## 5. Generate
+## 6. Generate
 
 ```bash
-momasplat generate --domain sim --demo demo_8 --samples 4 --gpu 0
+momasplat generate --domain sim --variant <name> --demo demo_8 --samples 4 --gpu 0
 momasplat verify   --run <run_name>
 momasplat video    --run <run_name>
 ```
@@ -86,6 +102,7 @@ reliable than predicting which will be good.
 | after | check |
 |---|---|
 | segment | the masks — everything downstream inherits them |
+| new-variant | that it did not warn about an inherited `scene_units_per_metre`; that number is tree-specific |
 | scene | the splat is not opacity-collapsed (generation refuses one that is) |
 | scene-up | it did not refuse; if it did, your COLMAP camera is wrong |
 | object-poses | the overlap score, and the overlay image |

@@ -1,52 +1,22 @@
-"""Derive `scene_up` and `scene_units_per_metre` for a scene reconstruction.
+"""Derive ``scene_up`` and ``scene_units_per_metre`` for a scene reconstruction.
 
-★★★★★ WHY THIS COMMAND EXISTS, AND WHY IT IS NOT OPTIONAL.
-    `scene_up` is the most dangerous value in a generation config: a reader derives their own and
-    NOTHING DOWNSTREAM CAN TELL THEM IT IS WRONG. On runs/scratch_sim_v2 a scene_up that was
-    71.6 deg off held the object placement at IoU 0.395 while every stage reported success; the
-    corrected vector took the same tree to 0.761 with no code change. Before this command the
-    release told a reader to derive the value and shipped no way to do it.
+``scene_up`` is the scene vertical in your COLMAP gauge, and it is the most dangerous value in
+a generation config: nothing downstream can tell you it is wrong, and an error in it looks
+exactly like a bad reconstruction. Run this after every scene step and paste what it prints --
+a new scene COLMAP is a new arbitrary gauge, so the old values no longer mean anything.
 
-    A NEW SCENE COLMAP IS A NEW ARBITRARY GAUGE. scene_up, scene_units_per_metre and the 6.3
-    object->scene Sim(3) are all expressed in it, so re-running the scene step INVALIDATES the
-    values in an existing config even though nothing visible changes. Run this after every scene
-    reconstruction and paste what it prints.
+The base drives on a floor, so navigation camera centres are coplanar and the smallest
+right-singular direction of that cloud is the vertical. Only positions are used, so no
+quaternion convention enters. Manipulation cameras are excluded: they sit at a different place
+and torso height, which tilts the plane.
 
-THE ESTIMATOR, AND WHY IT IS THIS ONE.
-    The base drives on a floor, so NAV camera centres are coplanar and the smallest
-    right-singular direction of that cloud IS the scene vertical. Only POSITIONS are used, so no
-    quaternion convention enters -- which is what makes it reproducible. Three other estimators
-    were tried and all three failed their calibration (full-pose composition from obs/cam_pose:
-    20.3 deg off; dominant-plane RANSAC on the point cloud: 51 deg off, it finds WALLS because
-    the table is textureless); they are recorded in CLAUDE.md so nobody re-runs them.
+The estimator is only valid on a planar cloud, so this refuses rather than guesses when the
+cloud is not planar -- a wrong COLMAP focal length warps a reconstruction enough to break that
+precondition. The sign is left unresolved on purpose; ``_support_plane_placement`` resolves it
+from the image. Validate the result with the angle ``object-poses`` prints against the recorded
+object's direction.
 
-    ★ MANIPULATION CAMERAS MUST BE EXCLUDED. They sit at a different place and a DIFFERENT TORSO
-      HEIGHT, which tilts the plane. Pooling them is exactly how scratch_sim_v2 went 71.6 deg
-      wrong. This command selects nav clips only, by the MEASURED global->local frame mapping.
-
-★★★★★ THE PRECONDITION GATE IS THE POINT. The estimator is only valid when the camera cloud is
-    actually planar, and a wrong COLMAP camera (focal) warps the reconstruction enough that a
-    floor-driving robot's path is NOT planar. CALIBRATED ON KNOWN-GOOD AND KNOWN-BAD MODELS THAT
-    BOTH EXIST ON DISK:
-
-        model                       3rd/1st sv   out-of-plane rms   estimator error   placement
-        scratch_sim_v2 (wrong cam)    0.1913         0.6422 u        **73 deg**        IoU 0.395
-        ARM A    (camera corrected)   0.0217         0.0767 u          0.1 deg         IoU 0.817
-        scratch_sim_full (reference)  0.0216         0.0723 u          --              --
-
-    So the gate at 0.05 discriminates by ~4x on both sides, and it REFUSES rather than guessing.
-    A scene_up that is silently 25-70 deg off is the single most expensive defect this project
-    has had; a tool that says "I cannot derive this" is the correct output in that case.
-
-THE SIGN IS LEFT UNRESOLVED ON PURPOSE. `_support_plane_placement` resolves it itself, from the
-    direction that moves the projected object top UP the image -- self-calibrating and
-    indifferent to this value's sign. configs/real.yaml legitimately carries a DOWN-pointing
-    vector for that reason. Do not "fix" the sign here.
-
-VALIDATION IS NON-CIRCULAR AND LIVES IN `object-poses`, which prints, on every run, the angle
-    between scene_up and the direction the RECORDED object stands in the image, and warns past
-    30 deg. Calibrated the same way: v2 corrected 0.6 deg (IoU 0.761), ARM A 0.1 deg,
-    real_scratch 3.6 deg (IoU 0.850), v2's OLD BAD VALUE 57.0 deg (IoU 0.392). Always read it.
+See ``AGENTS_REF.md`` for the calibration and the three estimators that failed it.
 """
 import os
 import glob
@@ -54,18 +24,23 @@ import json
 
 import numpy as np
 
-# Calibrated above: good models land at 0.0216-0.0217, the known-bad one at 0.1913.
+# Good models land at 0.0216-0.0217 and the known-bad one at 0.1913, so this cut discriminates
+# by ~4x on either side.
 PLANARITY_MAX = 0.05
 
 
 def _sparse_dir(colmap_dir: str) -> str:
-    """The sparse model to read, preferring the promoted one.
+    """Pick the sparse model to read, by registered image count.
 
-    COLMAP writes one directory per model it finds, numbered in DISCOVERY order and not by
-    quality -- sparse/0 is often a degenerate fragment (7 images, 0 points, while sparse/1 held
-    the real 2223-image reconstruction on ARM A). The scene step promotes the best model to
-    sparse/0, but a model built by hand may not have been promoted, so pick by registered image
-    count rather than trusting the number.
+    COLMAP numbers its models in discovery order, not by quality, so ``sparse/0`` is often a
+    degenerate fragment. The scene step promotes the best one, but a model built by hand may
+    not have been, so count images rather than trusting the number.
+
+    Args:
+        colmap_dir: Directory holding a ``sparse/`` tree.
+
+    Returns:
+        Path to the model with the most registered images.
     """
     import pycolmap
 
@@ -94,14 +69,20 @@ def _sparse_dir(colmap_dir: str) -> str:
 
 
 def _nav_blocks(processed: str, raw: str, meta: dict) -> dict:
-    """{demo: (block_start, n_frames, h5_path)} for the NAV clips only.
+    """Locate each navigation clip's frame block.
 
-    ★ THE GLOBAL->LOCAL MAPPING IS MEASURED, NOT REASONED ABOUT (CLAUDE.md 2026-11-27, settled by
-      matching shared_frames_merged/<global>.png against il_frames_padded/<demo>/rgb/<local>.png):
-          nav clip   block_start = rng[0] - 6, and only its NAV portion is extracted
-          man demo   block_start = rng[2] - man_start_index
-      The naive min(rng) mapping attaches the WRONG pose to every nav frame, and nav is ~81% of
-      a scene image list, so anything averaged over it is garbage.
+    The global-to-local frame mapping was settled by matching ``shared_frames_merged/<global>``
+    against ``il_frames_padded/<demo>/rgb/<local>``: a nav clip starts at ``rng[0] - 6`` and
+    only its nav portion is extracted. The obvious ``min(rng)`` attaches the wrong pose to
+    every nav frame, and nav is ~81% of a scene image list.
+
+    Args:
+        processed: The reconstruction's ``processed/`` directory.
+        raw: The staged ``raw/`` directory holding the capture .h5 files.
+        meta: Staged metadata, whose ``nav`` key lists the navigation clips.
+
+    Returns:
+        ``{demo: (block_start, n_frames, h5_path)}`` for the nav clips only.
     """
     import h5py
 
@@ -216,11 +197,10 @@ def derive(colmap_dir: str, processed: str, raw: str, meta: dict,
           f"   3rd/1st = {ratio:.4f}")
     print(f"[momasplat] out-of-plane rms {rms:.4f} scene units")
 
-    # ★ ONE OR TWO MIS-REGISTERED CLIPS ARE NOT A WRONG CAMERA. Found 2026-11-30: a CLI rebuild
-    #   of scratch_sim_v2 with the CORRECT camera read 0.0513 because demo_200 and demo_201 came
-    #   out bent (per-clip out-of-plane rms 5-7x the other 13); without them the cloud read
-    #   0.0207 and the vertical moved only 0.5 deg. A wrong camera bends EVERY clip, so a
-    #   wholesale failure still refuses below. Only drop a clear minority, and say so.
+    # One or two mis-registered clips are not a wrong camera: a correct rebuild once read 0.0513
+    # because two of fifteen clips came out bent, and without them the cloud read 0.0207 with
+    # the vertical moving 0.5 deg. A wrong camera bends every clip, so a wholesale failure still
+    # refuses below. Drop only a clear minority, and say so.
     dropped = []
     if ratio > PLANARITY_MAX:
         res = X @ up
@@ -232,7 +212,8 @@ def derive(colmap_dir: str, processed: str, raw: str, meta: dict,
             keep = ~np.isin(L, bad)
             X2, S2, up2 = _plane(C[keep])
             r2 = float(S2[2] / S2[0])
-            print(f"[momasplat] ★ {len(bad)} of {len(clips)} nav clips are off-plane outliers "
+            print(f"[momasplat] warning: {len(bad)} of {len(clips)} nav clips are off-plane "
+                  f"outliers "
                   f"(per-clip rms > 3x the median {med:.4f}): "
                   + ", ".join(f"{d} {crms[d]:.4f}" for d in bad))
             print(f"[momasplat]   without them: 3rd/1st = {r2:.4f}; the vertical moves "
@@ -242,22 +223,20 @@ def derive(colmap_dir: str, processed: str, raw: str, meta: dict,
                 C, W, L = C[keep], W[keep], L[keep]
                 X, S, up, ratio = X2, S2, up2, r2
                 rms = float(np.sqrt(((X @ up) ** 2).mean()))
-                print("[momasplat]   USING the remaining clips. A COLMAP run that bends a few "
-                      "clips is worth re-checking by eye, but the estimate is not the camera "
-                      "defect.")
+                print("[momasplat]   using the remaining clips. A COLMAP run that bends a few "
+                      "clips is worth a look, but this is not the camera defect.")
 
-    # ★ THE PRECONDITION GATE. Calibrated in this module's docstring on a known-good and a
-    #   known-bad model. A wrong COLMAP camera warps the reconstruction enough that a
-    #   floor-driving robot's path is not planar, and then this estimator is simply invalid --
-    #   on scratch_sim_v2 it returned a vector 73 deg off and REPRODUCED the known-bad config
-    #   value, which is the worst possible failure: confident and wrong.
+    # The precondition gate. A wrong COLMAP camera warps the reconstruction enough that a
+    # floor-driving robot's path is not planar, and the estimator is then simply invalid -- on
+    # one such model it returned a vector 73 deg off and reproduced the known-bad config value,
+    # which is the worst kind of failure: confident and wrong.
     if ratio > PLANARITY_MAX:
         raise SystemExit(
-            f"momasplat: ★ REFUSING TO DERIVE scene_up. The nav camera cloud is NOT PLANAR "
+            f"momasplat: refusing to derive scene_up -- the nav camera cloud is not planar "
             f"(3rd/1st = {ratio:.4f}, out-of-plane rms {rms:.4f} units) and this estimator's "
             f"precondition is that a floor-driving base gives a flat cloud. Good models measure "
             f"0.0216-0.0217; the one known-bad model measures 0.1913.\n"
-            f"  ⇒ THE USUAL CAUSE IS A WRONG COLMAP CAMERA. A wrong focal is a depth-dependent "
+            f"  The usual cause is a wrong COLMAP camera: a wrong focal is a depth-dependent "
             f"distortion that bends the camera path out of plane. Check the model's camera "
             f"against the capture's own intrinsics.json:\n"
             f"       python -c \"import pycolmap,sys; r=pycolmap.Reconstruction(sys.argv[1]); "
@@ -278,20 +257,21 @@ def derive(colmap_dir: str, processed: str, raw: str, meta: dict,
     print(f"[momasplat] scene_units_per_metre median {spm:.4f}  p10 {p10:.4f}  p90 {p90:.4f}  "
           f"(n={int(ok.sum())})")
     if p90 / max(p10, 1e-9) > 1.25:
-        print("[momasplat] ★ the scale disagrees with itself by more than 25% across the nav "
-              "drive. On a tree whose COLMAP camera was wrong this spread was 6.38-12.32 u/m "
-              "and collapsed to 9.32-9.49 once the camera was fixed. Suspect the camera.")
+        print("[momasplat] warning: the scale disagrees with itself by more than 25% across "
+              "the nav drive. On a tree whose COLMAP camera was wrong this spread was "
+              "6.38-12.32 u/m and collapsed to 9.32-9.49 once the camera was fixed. Suspect "
+              "the camera.")
 
     print()
     print("Paste these into the generation config for this tree:")
     print(f"    scene_up: [{up[0]:.6f}, {up[1]:.6f}, {up[2]:.6f}]")
     print(f"    scene_units_per_metre: {spm:.4f}")
     print()
-    print("★ THE SIGN IS NOT RESOLVED HERE AND DOES NOT NEED TO BE. "
-          "`_support_plane_placement` resolves it from the image.")
-    print("★ NOW VALIDATE IT NON-CIRCULARLY: run `momasplat object-poses` and read the line it "
-          "prints comparing scene_up against the direction the RECORDED object stands. Good "
-          "trees read 0.1-3.6 deg; the known-bad value read 57.0 deg.")
+    print("The sign is not resolved here and does not need to be: "
+          "_support_plane_placement resolves it from the image.")
+    print("Now validate it: run `momasplat object-poses` and read the line comparing scene_up "
+          "against the direction the recorded object stands in. Good trees read 0.1-3.6 deg; "
+          "the known-bad value read 57.0 deg.")
     return {"scene_up": [float(x) for x in up], "scene_units_per_metre": spm,
             "planarity": ratio, "out_of_plane_rms": rms, "dropped_clips": dropped,
             "scale_p10": p10, "scale_p90": p90, "nav_cameras": int(len(C)),
