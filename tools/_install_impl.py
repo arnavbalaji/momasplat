@@ -711,7 +711,7 @@ def foreign_copies() -> list:
     return bad
 
 
-def report(il: bool, after_install: bool = False) -> int:
+def report(il: bool, after_install: bool = False, skipped_checkpoints: bool = False) -> int:
     print(f"\nMoMaSplat install check  ({sys.executable})\n")
     bad = []
     missing_sub = check_submodules(il)
@@ -796,13 +796,25 @@ def report(il: bool, after_install: bool = False) -> int:
         print("        Fine if deliberate. To use this checkout's copies:\n"
               "            python -m pip install -e third_party/<repo> --no-deps")
 
-    theirs = [b for b in bad if b[0] in NOT_OURS]
-    # Only what install.py INSTALLS may set its exit code; see NOT_OURS.
-    blocking = [b for b in bad if b[0] not in NOT_OURS] if after_install else bad
+    # ★ WHAT MAY SET THE EXIT CODE, AND WHY THIS MATTERS MORE THAN IT LOOKS. Only things
+    #   install.py actually INSTALLS may fail it (see NOT_OURS) -- and that has to include
+    #   "you told me not to". With --no-checkpoints the weights are DEFERRED, not missing, so
+    #   counting them blocking made a completely successful install exit 1.
+    #   ⇒ I MISREAD MY OWN TEST TWICE ON THAT, 2026-12-04: every component printed [ok],
+    #     fused-ssim built, and the harness reported INSTALL_RC=1, so I read a clean install as
+    #     a failure and went looking for a bug that was not there. A reader on a slow link does
+    #     exactly the same thing with the same flag. An exit code has to mean "you are blocked".
+    deferred = dict(NOT_OURS)
+    if skipped_checkpoints:
+        deferred["model weights (SAM-2, GroundingDINO, VGGT tracker)"] = (
+            "you passed --no-checkpoints, so install.py did not fetch them. Re-run without "
+            "that flag, or follow the Install page's manual download steps")
+    theirs = [b for b in bad if b[0] in deferred]
+    blocking = [b for b in bad if b[0] not in deferred] if after_install else bad
     if after_install and theirs:
         print(f"\n{len(theirs)} thing(s) install.py does not install:\n")
         for label, why in theirs:
-            print(f"  {label}  -- {NOT_OURS[label]}\n      {why}\n")
+            print(f"  {label}  -- {deferred[label]}\n      {why}\n")
     if not blocking:
         print("Everything install.py installs is present.\n" if after_install
               else "\nEverything the pipeline imports is present.\n")
@@ -937,7 +949,7 @@ def main() -> int:
         print("\nNote: install the PATCHED third_party/imitation, never the GitHub URL -- "
               "pip freeze emits the upstream URL, and following it discards four modified "
               "files, one of which stops the trainer after its second optimisation step.\n")
-        return report(True, after_install=True)
+        return report(True, after_install=True, skipped_checkpoints=a.no_checkpoints)
 
     require_submodules()
 
@@ -1226,7 +1238,7 @@ def main() -> int:
     fetch_checkpoints(a.no_checkpoints)
 
     print("\n== checking ==")
-    return report(False, after_install=True)
+    return report(False, after_install=True, skipped_checkpoints=a.no_checkpoints)
 
 
 if __name__ == "__main__":
