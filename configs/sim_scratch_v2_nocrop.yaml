@@ -1,0 +1,40 @@
+# Generation config for the tree built by configs/recon_scratch_sim_v2_nocrop.yaml.
+# Written by `momasplat new-variant`. Paths use ${root} so this stays portable.
+#
+# Use it with:
+#     momasplat generate --domain sim --variant sim_scratch_v2_nocrop --demo demo_8
+
+# A from-scratch COLMAP tree needs the odometry->scene bridge, so the novel camera
+# is built in metric units.
+metric_cam: true
+
+# Derived by `momasplat scene-up` from this tree's own nav cameras. Re-derive
+# these after any re-run of --step scene: a new COLMAP is a new gauge.
+scene_units_per_metre: 9.6122
+scene_up: [0.227151, 0.926913, -0.298722]
+
+scene_checkpoint: ${root}/runs/scratch_sim_v2/processed/gsplat_scene/checkpoint-50000
+scene_colmap_dir: ${root}/runs/scratch_sim_v2/processed/scene_colmap/colmap
+scene_images_dir: ${root}/runs/scratch_sim_v2/processed/shared_frames_merged
+scene_poses: ${root}/runs/scratch_sim_v2/processed/scene_poses_full_demo_8.npz
+
+object_sources:
+  - object_ckpt: ${root}/runs/scratch_sim_v2/processed/object_gsplat_results_iou_0.5_obj_0_nocrop/ckpts/ckpt_59999_rank0.pt
+    object_data_dir: ${root}/runs/scratch_sim_v2/processed/filtered_obj_0nocrop_all_0.5
+    object_poses: ${root}/runs/obj_poses_anchorfree_sim_scratch_v2_nocrop_demo_8.npz
+
+h5_demo_dir: ${root}/runs/scratch_sim_v2/raw
+source_h5_dir: ${root}/runs/scratch_sim_v2/raw
+start_stop_json: ${root}/runs/scratch_sim_v2/processed/global_start_end_frames.json
+ik_start_end_json: ${root}/runs/scratch_sim_v2/processed/start_end_frames.json
+intrinsics_json: ${root}/runs/scratch_sim_v2/processed/intrinsics.json
+il_frames_dir: ${root}/runs/scratch_sim_v2/processed/il_frames_padded
+sim3_json: ${root}/runs/sim3_sim_scratch_v2_nocrop_demo_8.json
+cam_offset_json: null
+
+# The sampler envelope. base.yaml ships 0.22 / 15 deg, which was tuned for one
+# capture; a from-scratch tree usually wants less. Widen it only after a run shows
+# the poses are reachable -- too wide silently yields nothing.
+uniform_range: 0.08
+yaw_clip_deg: 8
+default_demo: demo_8

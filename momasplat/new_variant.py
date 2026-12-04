@@ -102,22 +102,33 @@ def resolve(recon: dict, demo: str, variant: str) -> tuple:
     obj = recon.get("object") or {}
     idx = obj.get("object_index", 0)
     iou = obj.get("iou_threshold", 0.5)
-    canon_obj = os.path.join(processed, f"filtered_obj_{idx}_all_{iou}")
+    # `suffix` is part of the name and leaving it out picks another arm's model. The object
+    # stage builds filtered_obj_{index}{suffix}_all_{iou}; an A/B arm sets suffix, which is the
+    # documented way to run one, so omitting it here resolved a `suffix: nocrop` config to the
+    # SHIPPED directory. Same defect as the one just fixed in reconstruct.py, committed an hour
+    # apart -- the lesson is to name a directory from the config that produced it, every time.
+    sfx = obj.get("suffix", "") or ""
+    canon_obj = os.path.join(processed, f"filtered_obj_{idx}{sfx}_all_{iou}")
     obj_data = canon_obj if os.path.isdir(canon_obj) else _one(
         os.path.join(processed, "filtered_obj_*"))
     others = [d for d in sorted(glob.glob(os.path.join(processed, "filtered_obj_*")))
               if d != obj_data]
     if others:
-        notes.append("this tree holds %d other filtered_obj dir(s) from earlier experiments "
-                     "(%s); using %s, which is what object_index=%s and iou_threshold=%s name"
+        notes.append("this tree holds %d other filtered_obj dir(s) (%s); using %s, which is "
+                     "what object_index=%s, suffix=%r and iou_threshold=%s name"
                      % (len(others), ", ".join(os.path.basename(d) for d in others),
-                        os.path.basename(obj_data or "-"), idx, iou))
+                        os.path.basename(obj_data or "-"), idx, sfx, iou))
 
-    obj_ckpt = (_one(os.path.join(processed, f"object_gsplat_results_iou_{iou}_obj_{idx}_*",
-                                  "ckpts", "*supportscale.pt"))
-                or _one(os.path.join(processed, "object_gsplat_results*", "ckpts",
-                                     "*supportscale.pt"))
-                or _one(os.path.join(processed, "object_gsplat_results*", "ckpts", "*.pt")))
+    # The results directory carries the suffix too: object_gsplat_results_iou_{iou}_obj_{i}_{sfx}
+    res = os.path.join(processed, f"object_gsplat_results_iou_{iou}_obj_{idx}_{sfx}")
+    obj_ckpt = (_one(os.path.join(res, "ckpts", "*supportscale.pt"))
+                or _one(os.path.join(res, "ckpts", "*.pt")))
+    if obj_ckpt is None and not sfx:
+        # A tree built before the naming settled may differ; fall back, but only for the
+        # unsuffixed arm, where there is nothing to confuse it with.
+        obj_ckpt = (_one(os.path.join(processed, "object_gsplat_results*", "ckpts",
+                                      "*supportscale.pt"))
+                    or _one(os.path.join(processed, "object_gsplat_results*", "ckpts", "*.pt")))
     if obj_ckpt and "supportscale" not in os.path.basename(obj_ckpt):
         notes.append("the object checkpoint is the raw one; `object-poses` writes a rescaled "
                      "`_supportscale.pt` beside it and this config should point at that once "
