@@ -337,9 +337,23 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
         long_axis = -long_axis
     tilt = np.degrees(np.arccos(np.clip(long_axis @ up, -1, 1)))
     R_cands = [("as reconstructed", np.eye(3))]
-    R_al = _align(long_axis, up)
-    for k in range(12):
-        R_cands.append((f"upright, yaw {k * 30:3d} deg", _rot(up, k * np.pi / 6) @ R_al))
+    # MOMASPLAT_UPRIGHT_PRIOR=0 drops the prior entirely, leaving the 6.3 rotation as the only
+    # candidate -- i.e. paper-faithful §6.3, with no prior of ours. It is a switch rather than a
+    # paragraph because whether the prior is load-bearing depends on the reconstruction, and the
+    # only way to find out on YOUR capture is to run it both ways and compare the two IoUs.
+    # MEASURED 2026-12-03, placement IoU vs the RECORDED mask, one variable changed:
+    #     real demo_59 (real_scratch)    prior ON 0.899   prior OFF 0.899   -> INERT here
+    #     sim  demo_8  (scratch_sim_v2)  prior ON 0.838   prior OFF 0.775   -> LOAD-BEARING
+    # So it earns its place on sim and does nothing on real, which is why it stays ON by
+    # default and is a switch rather than a removal. Do not generalise either row: whether the
+    # prior helps is a property of how good that tree's 6.3 rotation already is.
+    if os.environ.get("MOMASPLAT_UPRIGHT_PRIOR", "1") != "0":
+        R_al = _align(long_axis, up)
+        for k in range(12):
+            R_cands.append((f"upright, yaw {k * 30:3d} deg", _rot(up, k * np.pi / 6) @ R_al))
+    else:
+        print("[momasplat] MOMASPLAT_UPRIGHT_PRIOR=0: upright prior OFF, "
+              "using the 6.3 rotation as reconstructed (paper-faithful)")
 
     # ---- THE OBJECT IS ONLY DEFINED FROM THE BEARINGS ITS RECONSTRUCTION SAW. ----
     # The upright prior is free to spin a near-axisymmetric object about the vertical, and the
@@ -509,8 +523,10 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
 
     screen = sorted(((place_with(R, n_coarse=17, refines=0)[0], name, R) for name, R in R_cands),
                     key=lambda t: -t[0])
-    # The as-reconstructed rotation is always refined, never screened out, so the upright prior
-    # genuinely cannot make a placement worse.
+    # The as-reconstructed rotation is always refined, never screened out. That is what makes
+    # "the upright prior cannot make a placement worse" true rather than intended -- but it is
+    # only half of it: the refinement must also be the SAME for every candidate, which it was
+    # not until the scale sweep was equalised below. Both halves are needed.
     # Keep more candidates than the silhouette alone would justify. On a near-axisymmetric
     # object the silhouette genuinely cannot separate yaws -- measured, the WRONG face scored
     # 0.776 against the right one's 0.591 -- so the screen's ranking is close to arbitrary among
@@ -526,8 +542,17 @@ def _support_plane_placement(cfg, demo, scene, C2W, mref, gref, offset, g_lo):
             break
     if not any(n == "as reconstructed" for n, _ in chosen):
         chosen.append(("as reconstructed", np.eye(3)))
+    # ★ EVERY candidate gets the SAME search, SCALE INCLUDED. The scale sweep below used to be
+    # applied only to the winner of the cheap screen, so a candidate's reported score depended
+    # on which OTHER candidates happened to be in the list. MEASURED on real demo_59: the
+    # identity rotation scores 0.844 beside the upright candidates and 0.899 alone, and the
+    # pipeline therefore shipped the 0.874 rotation because the better one was never given a
+    # scale sweep. That is this file's own rule -- screen with the proxy, DECIDE with the
+    # quantity that propagates -- broken a second time, one level deeper than the first.
+    # A COARSE scale grid here makes the comparison fair; the winner still gets the fine sweep.
+    K_SCREEN = np.linspace(0.65, 1.40, 6)
     for name, R in chosen:
-        bi_, ba_, bb_, sh_, sc_ = place_with(R, n_coarse=21, refines=1)
+        bi_, ba_, bb_, sh_, sc_ = place_with(R, n_coarse=21, refines=1, k_grid=K_SCREEN)
         finals.append((bi_, name, R, ba_, bb_, sh_, sc_))
     finals.sort(key=lambda t: -t[0])
 

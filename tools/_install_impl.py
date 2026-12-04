@@ -130,9 +130,28 @@ def find_conda() -> str | None:
               os.path.join(sys.prefix, "..", "..", "bin", "conda"),
               os.path.expanduser("~/miniconda3/bin/conda"),
               os.path.expanduser("~/miniforge3/bin/conda"),
-              os.path.expanduser("~/anaconda3/bin/conda")):
+              os.path.expanduser("~/anaconda3/bin/conda"),
+              _conda_root_from_registry()):
         if c and os.path.exists(c):
             return os.path.realpath(c)
+    return None
+
+
+def _conda_root_from_registry():
+    """`~/.conda/environments.txt` -- conda's own list of envs, by full path.
+
+    The hardcoded candidates above all assume conda is on PATH or in $HOME. On a shared
+    machine with an NFS home quota it is usually neither; this file is written by conda
+    wherever it was installed, so it is the one portable way to find it.
+    """
+    try:
+        with open(os.path.expanduser("~/.conda/environments.txt")) as fh:
+            for line in fh:
+                line = line.strip()
+                if line and os.path.exists(os.path.join(line, "bin", "conda")):
+                    return os.path.join(line, "bin", "conda")
+    except OSError:
+        pass
     return None
 
 

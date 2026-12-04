@@ -1,0 +1,17 @@
+# From-scratch validation run: a clean 4-demo subset (2 nav + 2 man), nothing pre-built.
+domain: real
+root: /data-local/arnavb21
+input_dir: ${root}/runs/scratch_real/processed
+raw_h5:    ${root}/runs/scratch_real/raw
+class_name: "milk bottle"
+scene:
+  colmap_dir: ${root}/runs/scratch_real/processed/scene_colmap
+  out_splat:  ${root}/runs/scratch_real/processed/gsplat_scene
+object:
+  iou_threshold: 0.8            # PAPER VALUE (§6.2.2). Arm A of the deviation test.
+
+# REAL h5 frames are BGR on disk (see CLAUDE.md). Without this Step 0 swaps R and B.
+source_bgr: true
+
+# Same camera as the full real capture (see recon_real.yaml).
+intrinsics: {fx: 1507.21, fy: 1508.42, cx: 960.0, cy: 540.0, width: 1920, height: 1080}

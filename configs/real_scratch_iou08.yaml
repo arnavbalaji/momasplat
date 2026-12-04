@@ -1,0 +1,64 @@
+# REAL, against the artefacts a FROM-SCRATCH `reconstruct` run builds -- nothing hand-made.
+#
+#   bin/momasplat reconstruct --domain scratch_real --step all --assume-verified
+#   bin/momasplat bridge   --domain real --variant real_scratch --demo demo_59 --offset 664 --scale 9.71
+#   bin/momasplat generate --domain real --variant real_scratch --demo demo_59 --samples 4
+#
+# ★ WHY THIS FILE EXISTS. configs/real.yaml points at the live tree, which as of 2026-10-21
+#   contains ONE file no stage of the pipeline produces: an object-pose npz with a hand-authored
+#   vertical correction and a gripper-ride baked into it. It contained three; the Sim(3) fitted on
+#   demo_20 was replaced by `momasplat bridge`'s per-demo derivation, and the scene-pose npz
+#   turned out not to be a hack at all -- `reconstruct --step poses` writes a BIT-IDENTICAL file
+#   (camtoworld max |diff| 0.0000000000), it had just been authored by hand before that function
+#   existed. The object-pose npz cannot be cleaned there, because no object reconstruction in that
+#   tree covers demo_59's carry. Nothing hand-made survives HERE, which is what makes this the
+#   config that demonstrates the release runs end to end.
+#
+# ★ The run that produced these artefacts used a 4-demo subset (demo_46 and demo_120 for
+#   navigation, demo_58 and demo_59 for manipulation). Frame indices are therefore the SUBSET's
+#   globals, not the full capture's: demo_59 is [1050,1207] here and [23207,23364] in the live
+#   tree. That is why `--offset` differs (664 vs 22821).
+
+# --- scene -------------------------------------------------------------------
+scene_checkpoint: ${root}/runs/scratch_real/processed/gsplat_scene/checkpoint-50000
+scene_colmap_dir: ${root}/runs/scratch_real/processed/scene_colmap/colmap
+scene_images_dir: ${root}/runs/scratch_real/processed/shared_frames_merged
+# Written by `reconstruct --step scene`. demo_59's base is PARKED, so the one registered frame
+# (global 1207) is the camera for the whole episode. See docs/troubleshooting.md.
+scene_poses:      ${root}/runs/scratch_real/processed/scene_poses_full_demo_59.npz
+
+# --- object ------------------------------------------------------------------
+# ★ ANCHOR-FREE OBJECT POSES. Rotation is pure VGGT over the 12 frames registered inside the
+#   grasp+carry, SLERPed (6.4); position is the ray through the RECORDED mask centroid at depth
+#   f*H/mask_height; H comes from the 6.3-aligned object cloud at the one frame the scene and
+#   object reconstructions share. No gripper term -- `obs/left` is never read.
+#   Built by scratchpad/real_pure_vggt_poses.py. Cross-check: H works out to 19.9 cm at
+#   9.71 units/m and the bottle is ~20 cm.
+object_sources:
+  # ★ _supportscale: the 6.3 Sim(3) is ~1.48x too SMALL on this capture, so the raw checkpoint
+  #   renders the bottle too small and (pushed down the viewing ray to compensate) too low --
+  #   mask IoU 0.010, which reads downstream as "No valid pixels" and produces no h5 at all.
+  #   `bin/momasplat object-poses` measures the factor and writes this rescaled copy.
+  - object_ckpt:     ${root}/runs/scratch_real/processed/object_gsplat_results_iou_0.8_obj_0_/ckpts/ckpt_59999_rank0_supportscale.pt
+    object_data_dir: ${root}/runs/scratch_real/processed/filtered_obj_0_all_0.8
+    object_poses:    ${root}/runs/obj_poses_anchorfree_real_scratch_iou08_demo_59.npz
+
+# --- source demos / frame ranges ---------------------------------------------
+h5_demo_dir:       ${root}/runs/scratch_real/raw
+source_h5_dir:     ${root}/runs/scratch_real/raw
+start_stop_json:   ${root}/runs/scratch_real/processed/global_start_end_frames.json
+ik_start_end_json: ${root}/runs/scratch_real/processed/start_end_frames.json
+intrinsics_json:   ${root}/runs/scratch_real/processed/intrinsics.json
+il_frames_dir:     ${root}/runs/scratch_real/processed/il_frames_padded
+# Produced by `bin/momasplat bridge ... --offset 664`; see the header.
+sim3_json:         ${root}/runs/sim3_real_scratch_demo_59.json
+
+default_demo: demo_59
+
+# ★ COLMAP units per metre for THIS reconstruction, at THIS demo. Not 9.71: that is the live
+#   tree's figure, and the two reconstructions differ in scale by ~1.86x. Measured here as
+#   the support-plane placement: the bottle measures 3.3950 scene units tall, and it is ~0.20 m,
+#   so 16.97 units/m. The navigation demos of the same reconstruction give 16.00 (demo_46) and
+#   21.28 (demo_120), so this agrees with demo_46 to 6%. Measure the bottle to pin it exactly.
+#   See docs/troubleshooting.md.
+scene_units_per_metre: 16.97

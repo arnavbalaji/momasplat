@@ -22,6 +22,23 @@ def _deep_merge(a: dict, b: dict) -> dict:
     return out
 
 
+def _conda_root_from_registry():
+    """`~/.conda/environments.txt`'s first entry is the conda root; None if unreadable.
+
+    conda maintains this file itself, so it is the one place that knows where a conda on a
+    shared machine actually lives.
+    """
+    try:
+        with open(os.path.expanduser("~/.conda/environments.txt")) as fh:
+            for line in fh:
+                line = line.strip()
+                if line and os.path.exists(os.path.join(line, "bin", "conda")):
+                    return os.path.join(line, "bin", "conda")
+    except OSError:
+        pass
+    return None
+
+
 def find_conda(configured=None) -> str:
     """Resolve the conda binary.
 
@@ -46,6 +63,11 @@ def find_conda(configured=None) -> str:
               # work rather than in the home directory. bin/momasplat looks here too.
               os.path.join(beside, "miniconda3", "bin", "conda"),
               os.path.join(beside, "miniforge3", "bin", "conda"),
+              # conda's OWN registry, which lists every env by full path and so finds an
+              # install no hardcoded candidate could guess. `beside` above looks exactly one
+              # level up, which found conda for a checkout at /data/<user>/momasplat-release
+              # and missed it for one three levels deeper -- see bin/momasplat step 1c.
+              _conda_root_from_registry(),
               "/opt/conda/bin/conda"):
         if c and os.path.exists(c):
             return os.path.realpath(c)

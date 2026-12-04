@@ -44,6 +44,28 @@ if [ -z "${MOMASPLAT_ENV:-}" ] && [ -n "${CONDA_PREFIX:-}" ] && [ -x "$CONDA_PRE
   exec "$CONDA_PREFIX/bin/python" -m momasplat "$@"
 fi
 
+# ── 1c. conda's own registry of environments. ───────────────────────────────────────────────
+# `~/.conda/environments.txt` is maintained by conda itself and lists every env it knows by
+# FULL PATH, so it finds an install in a place no hardcoded list could guess -- and it needs no
+# conda binary, because the env's own python is all we want.
+# ★ WHY THIS EXISTS, MEASURED 2026-12-03: step 2's "beside this checkout" candidates look
+#   exactly ONE level above the repo. On this machine conda lives at /data-local/<user>/
+#   miniconda3, which is one level above `momasplat-release/` and so was found -- and THREE
+#   levels above a clone at scratchpad/readerclone/momasplat, which was not. Identical wrapper,
+#   identical shell, "cannot find conda" from one directory and not the other. $HOME is a small
+#   NFS quota here, which is the very reason conda is not in it. Depth of the checkout is not
+#   something a reader should have to think about.
+# Skipped when MOMASPLAT_CONDA is set, because an explicit override must win.
+if [ -z "${MOMASPLAT_CONDA:-}" ] && [ -r "$HOME/.conda/environments.txt" ]; then
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    if [ "$(basename "$e")" = "$ENV_NAME" ] && [ -x "$e/bin/python" ]; then
+      cd "$HERE"
+      exec "$e/bin/python" -m momasplat "$@"
+    fi
+  done < "$HOME/.conda/environments.txt"
+fi
+
 # ── 2. Otherwise find conda. ─────────────────────────────────────────────────────────────────
 # Same order as momasplat/config.py's find_conda() and install.py's, so all three agree.
 # $MOMASPLAT_CONDA is the escape hatch for an install in none of the usual places. The two
@@ -56,6 +78,7 @@ for c in "${MOMASPLAT_CONDA:-}" "${CONDA_EXE:-}" "$(command -v conda 2>/dev/null
          "$HOME/mambaforge/bin/conda" "$HOME/anaconda3/bin/conda" \
          "$(dirname "$HERE")/miniconda3/bin/conda" \
          "$(dirname "$HERE")/miniforge3/bin/conda" \
+         "$(head -1 "$HOME/.conda/environments.txt" 2>/dev/null || true)/bin/conda" \
          "/opt/conda/bin/conda" "/usr/local/miniconda3/bin/conda" \
          "/usr/local/anaconda3/bin/conda"; do
   # -x, not -n: `command -v conda` prints the bare word `conda` when conda is a shell FUNCTION
