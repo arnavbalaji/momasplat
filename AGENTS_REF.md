@@ -1352,6 +1352,34 @@ does not get.
   stage runs -- and the clone is missing a file. Run the stage from a fresh clone, or at minimum
   check where each package resolves from.
 
+### THE THREE CHECKS TO RUN BEFORE A RELEASE PUSH, AND WHAT EACH ONE CANNOT SEE
+
+    python tools/check_untracked_imports.py    a tracked file imports an UNTRACKED sibling
+    python tools/check_hardcoded_paths.py      /data-local/<user>/... in shipped code
+    python tools/check_release_committed.py    would a CLONE get what works here?
+
+★ **THEY ARE NOT REDUNDANT, AND 2026-12-03 PROVED IT THE EXPENSIVE WAY.** Generation failed
+  from a clone on a hardcoded `/data-local/arnavb21/pipeline-momasplat`. `check_hardcoded_paths`
+  had ALREADY found it; the fix was ALREADY on disk; its own docstring names the bug. What never
+  happened was the submodule commit. So the first two checks passed, `install.py --check` passed,
+  every stage ran -- and the clone broke, because **nothing running locally can see a fix that is
+  sitting right there locally.** That is the recurring class one level out: not "the feature
+  exists in the copy that is not running" but "the FIX exists in the copy that was never pushed".
+  `check_release_committed.py` is the only one that asks that question.
+⇒ **PUSH SUBMODULES FIRST, THEN THE PARENT.** A parent pushed first records a gitlink no remote
+  branch contains, and the clone cannot check out at all -- which has happened here. The checker
+  tests exactly this and prints the order.
+★ CALIBRATED BOTH WAYS, which is what makes its silence worth anything: before the 2026-12-03
+  push it reported 3 items (parent 5 commits unpushed, submodule 1 unpushed, dangling gitlink);
+  after, exit 0. And it does NOT fire on `third_party/BEHAVIOR-1K`, which is modified on purpose
+  and ships through `patches/BEHAVIOR-1K.patch` -- a vendored repo with a matching patch file is
+  the designed path, not a defect, and a checker that fires on a correct setup is worse than no
+  checker.
+★ A PARSING BUG IT SHIPPED WITH FOR TEN MINUTES, worth knowing because the shape recurs: its
+  `git()` helper strips stdout, which eats the leading status column of the FIRST `--porcelain`
+  line, so a fixed `line[3:]` chopped a character off the path (`hird_party/...`). Only the first
+  line is affected, so it hid until the line that mattered happened to be first.
+
 ## Four submodules are pinned to commits that exist only on this machine
 
 Measured 2026-12-02, `git submodule foreach` comparing each gitlink SHA against
