@@ -5,7 +5,7 @@ Run with the interpreter of the environment you want to test:
 
     /path/to/env/bin/python tools/check_missing_deps.py
 
-★ WHY THIS EXISTS. Three dependencies have now shipped missing, every one found only by
+Three dependencies have shipped missing, every one found only by
   running a stage in an environment built from a CLONE rather than the development one:
 
       h5py     (2026-12-02)  every capture is an .h5; omnigibson had been supplying it
@@ -19,7 +19,7 @@ Run with the interpreter of the environment you want to test:
   `install.py --check` cannot see them -- it tests a hand-written list of packages, and the
   whole problem is that the list is incomplete.
 
-★★ AND THE FIRST VERSION OF THIS FILE HAD THE SAME DEFECT IT WAS WRITTEN TO CATCH. It scanned
+The first version of this file had the same defect it was written to catch. It scanned
   a hand-listed set of entry points, so it found natsort and MISSED tyro, which is reached one
   hop further in: compute_centroids.py -> processing_utils/object_render_utils.py ->
   simple_trainer.py. A checker built on a list someone maintains drifts exactly like the list
@@ -36,7 +36,7 @@ the KNOWN-GOOD development environment. A dependency imported only in one of tho
 therefore be missed; that is a deliberate trade against false positives, which are what kill a
 checker.
 
-★ CALIBRATED BOTH WAYS, and the calibration is the point:
+Calibrated both ways, and the calibration is the point:
       development environment (works)                 -> prints nothing, exit 0
       clone-built env before the 2026-12-04 fixes     -> names natsort and tyro, exit 1
   A checker that cannot tell those two apart is useless.
@@ -63,7 +63,7 @@ TARGETS = [
     "third_party/pipeline-momasplat/compute_centroids.py",
     "third_party/pipeline-momasplat/run_scene_gsplat_with_gsam.py",
     "third_party/pipeline-momasplat/run_object_gsplat.py",
-    # ★ LOADED DYNAMICALLY, SO NO AST SCAN CAN FIND IT FROM ITS CALLER.
+    # Loaded dynamically, so no AST scan can find it from its caller.
     #   processing_utils/object_render_utils.py:50 builds the path at runtime and calls
     #   importlib.util.spec_from_file_location on it, so this file is executed by the
     #   compositor and by compute_centroids with none of its imports visible upstream.
@@ -158,7 +158,7 @@ def toplevel_imports(path):
                     out.append((node.module, node.module.split(".")[0]))
             elif isinstance(node, (ast.For, ast.While, ast.With)):
                 visit(node.body)
-            # ★ `if` IS NOT FOLLOWED, AND THE CALIBRATION IS WHY. The first version recursed
+            # `if` is not followed, and the calibration is why. The first version recursed
             #   into module-level `if` blocks and then FIRED ON THE KNOWN-GOOD DEVELOPMENT
             #   ENVIRONMENT, naming fused_bilagrid and lib_bilagrid -- which live inside
             #   simple_trainer.py's `if __name__ == "__main__":` block, two conditionals deep,
@@ -187,7 +187,7 @@ def seed_files():
     return files
 
 
-# ★ THE ONE GAP A STATIC WALK CANNOT CLOSE, FOUND 2026-12-04 THE SAME HOUR THIS SCRIPT WAS
+# The one gap a static walk cannot close, found the same hour this script was
 #   WRITTEN. The walk above reports what OUR files import. It said `splines` was not needed --
 #   correctly, nothing we ship imports it -- and generation then died on
 #       nerfview/__init__.py -> render_panel.py -> import splines

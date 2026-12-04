@@ -82,12 +82,10 @@ def ok(expr: str) -> bool:
 def built(module: str, label: str) -> bool:
     """True if `module` already imports, meaning its CUDA extension is built.
 
-    ★ THE FOUR CUDA BUILDS ARE THE ONLY EXPENSIVE STEPS HERE -- minutes each, and nothing
-      caches them, so an `-e` reinstall recompiles from scratch. install.py stops at the first
-      failure and tells you to run it again, promising the earlier steps are "skipped or cheap
-      to repeat"; for these four that was simply false, and a reader who hit the fourth failure
-      paid for the first three compiles every attempt. Measured 2026-12-02 while fixing three
-      clean-install defects in a row: each retry spent ~5 min rebuilding fused-ssim first.
+    The four CUDA builds are the only expensive steps in the install -- minutes each, and
+    nothing caches them, so an ``-e`` reinstall recompiles from scratch. install.py stops at the
+    first failure and tells you to run it again; without this check, a reader who hit the fourth
+    failure paid for the first three compiles on every attempt.
 
     `import torch` comes first because these extensions link libc10 and a bare
     `import simple_knn._C` fails on the shared library without it.
@@ -234,8 +232,8 @@ def checks(il: bool):
          "the pipeline's own entry points. This is the check that catches a LAYOUT problem "
          "rather than a missing package -- a repo that is present but not where a stage looks "
          "for it, which is how the submodule conversion broke generation once"),
-        # ★ ADDED 2026-12-04 BECAUSE "pipeline imports" SAID [ok] IN AN ENVIRONMENT THAT COULD
-        #   NOT RUN GENERATION. The compositor and compute_centroids rebuild the splat Runner by
+        # Added because "pipeline imports" printed [ok] in an environment that could not run
+        #   generation. The compositor and compute_centroids rebuild the splat Runner by
         #   importlib-exec'ing object-gsplat/examples/simple_trainer.py, whose path is built at
         #   RUNTIME -- so no import of ours mentions it and nothing above exercises it. It died
         #   on tyro, then on splines, each time after the sampler had already started.
@@ -282,7 +280,7 @@ WEIGHTS = [
                  "sam2.1_hiera_large.pt"),
     os.path.join(HERE, "third_party", "Grounded-SAM-2", "gdino_checkpoints",
                  "groundingdino_swint_ogc.pth"),
-    # ★★★★★ THE OBJECT STAGE'S TRACKER, AND NOTHING FETCHED IT UNTIL 2026-12-03. Fastvggt's
+    # The object stage's tracker, which nothing used to fetch. Fastvggt's
     #   eval/eval_custom_colmap.py runs with third_party/Fastvggt as its cwd and loads
     #   `ckpt/model_tracker_fixed_e20.pt` by RELATIVE path. It is 4.7 GB, so it is in no
     #   repository -- and it was present only in a SIBLING checkout outside the release, which
@@ -354,7 +352,7 @@ def require_submodules() -> None:
 def ensure_numpy1() -> None:
     """Hold numpy below 2, with conda when conda owns it.
 
-    ★★★ THE PIP PIN ABOVE IS NOT ENOUGH AND BOTH TOOLS SAY IT IS. In a conda environment conda
+    The pip pin above is not enough, and both tools report success anyway. In a conda environment conda
         may own numpy (it arrives transitively -- here through the COLMAP/openimageio stack).
         pip then installs 1.26.4 OVER conda's 2.2.6, reports success, and leaves BOTH
         numpy-1.26.4.dist-info and numpy-2.2.6.dist-info in site-packages while `import numpy`
@@ -364,11 +362,11 @@ def ensure_numpy1() -> None:
 
         about a numpy that is not the one importing. Measured 2026-12-02.
 
-    ★ AND THIS CANNOT LIVE IN THE COLMAP STEP, which is where the pin was first put: that step
+    This cannot live in the COLMAP step, which is where the pin was first put: that step
       skips when COLMAP already works, so any environment that already had COLMAP would never
       get the pin. A pin must not be a side effect of another step.
 
-    ★ IT CHECKS THE VERSION THAT IMPORTS, not the one pip or the constraints file claims --
+    It checks the version that imports, not the one pip or the constraints file claims --
       which is the only check that would have caught this.
     """
     import glob as _glob
@@ -397,13 +395,13 @@ def ensure_numpy1() -> None:
                          capture_output=True, text=True)
     v2 = (out.stdout or "").strip()
     print(f"  numpy now {v2}" + ("" if not v2.startswith("2") else
-          "  ★ STILL 2.x -- object splat training will fail; see docs/troubleshooting.md"))
+          "  still 2.x -- object splat training will fail; see docs/troubleshooting.md"))
 
 
 def ensure_cuda_toolkit() -> str:
     """Make `nvcc` available and return the CUDA root, installing it if it is absent.
 
-    ★★★ FOUR OF THE PIP INSTALLS BELOW ARE torch CUDAExtension BUILDS -- fused-ssim,
+    Four of the pip installs below are torch CUDAExtension builds -- fused-ssim,
         diff-gaussian-rasterization, simple-knn and curobo -- AND EVERY ONE OF THEM DIES WITH
 
             OSError: CUDA_HOME environment variable is not set.
@@ -415,7 +413,7 @@ def ensure_cuda_toolkit() -> str:
         works got `cuda-nvcc 12.4.131` and `cuda-cudart-dev 12.4.127` installed into it by
         hand, months ago, which is exactly the kind of step that never reaches a release.
 
-    ★ AND RESOLVING IT IS NOT THE SAME AS HAVING IT. torch's own _find_cuda_home() reads
+    Resolving it is not the same as having it. torch's own _find_cuda_home() reads
       CUDA_HOME/CUDA_PATH, then `which nvcc`, then /usr/local/cuda -- so an env whose bin/nvcc
       exists still reports CUDA_HOME=None when install.py is run with the env's interpreter
       WITHOUT activating the env. Same trap as have(). We therefore export it ourselves.
@@ -433,7 +431,7 @@ def ensure_cuda_toolkit() -> str:
                      "  The splat rasterisers and curobo are CUDA extensions and cannot build\n"
                      "  without it. Install CUDA 12.4 and set CUDA_HOME, then run this again.")
         print("  no nvcc anywhere -- installing the 12.4 toolkit to match the torch cu124 pin")
-        # ★ cuda-cccl MUST BE PINNED TOO, and leaving it out cost a whole build. Measured
+        # cuda-cccl must be pinned too, and leaving it out cost a whole build. Measured
         #   2026-12-02: with only cuda-nvcc and cuda-cudart-dev pinned, conda resolved
         #   cuda-cccl 12.9, which installs its headers ONLY under
         #   $PREFIX/targets/x86_64-linux/include -- while cuda-cccl 12.4 (what the working
@@ -442,7 +440,7 @@ def ensure_cuda_toolkit() -> str:
         #       cuda_fp16.h:4100:10: fatal error: nv/target: No such file or directory
         #   on a machine where that header IS installed, three directories away. Pin all three
         #   to the same minor or they do not agree about where headers live.
-        # ★★★ AND `cuda-cudart` ITSELF MUST BE PINNED, NOT JUST `cuda-cudart-dev`. The list
+        # And `cuda-cudart` itself must be pinned, not just `cuda-cudart-dev`. The list
         #   above used to omit it and the install died one package short. MEASURED 2026-12-04
         #   on a genuinely fresh env built from a clone:
         #       cuda-cudart-dev  12.4.127   installs lib/libcudart.so -> libcudart.so.12.4.127
@@ -466,7 +464,7 @@ def ensure_cuda_toolkit() -> str:
     os.environ["CUDA_HOME"] = root
     os.environ["PATH"] = os.path.join(root, "bin") + os.pathsep + os.environ.get("PATH", "")
 
-    # ★★ EVERY CUDA HEADER THESE BUILDS NEED IS ALREADY ON DISK AND NONE OF IT IS ON THE
+    # Every CUDA header these builds need is already on disk and none of it is on the
     #    INCLUDE PATH. Two separate layouts, two separate clean-install failures:
     #
     #      <nv/target>    conda's cuda-cccl puts it under targets/<arch>/include, and only
@@ -481,7 +479,7 @@ def ensure_cuda_toolkit() -> str:
     #    are the ones torch was built against, so they cannot disagree with it -- and this
     #    environment's conda libcusparse is 12.8 against a torch that wants 12.4.
     inc_dirs = []
-    # ★★★★★ $CUDA_HOME/include FIRST, AND IT WAS MISSING -- WHICH BROKE A REAL BUILD.
+    # $CUDA_HOME/include goes first, and it was missing -- which broke a real build.
     #   Measured 2026-12-03 on an environment with Isaac in it: cuda-cccl 12.4 ships in more
     #   than one VARIANT and only some populate `targets/<arch>/include`. The clean test env
     #   had that directory, the Isaac env did not -- same package, same version -- so looking
@@ -497,7 +495,7 @@ def ensure_cuda_toolkit() -> str:
         if os.path.isdir(d):
             inc_dirs.append(d)
             break
-    # ★ AND SKIP WHEELS BUILT FOR A DIFFERENT CUDA MAJOR. An environment that has had Isaac
+    # Skip wheels built for a different CUDA major. An environment that has had Isaac
     #   installed carries `nvidia/cu13/include` (CUDA 13, from isaacsim's dependencies) beside
     #   the `nvidia/<lib>/include` dirs torch's cu124 wheels provide. Sorted, `cu13` comes
     #   FIRST, so its cusparse.h and friends shadowed the matching ones and the build mixed
@@ -540,7 +538,7 @@ def ensure_cuda_toolkit() -> str:
               % (len(added), os.path.basename(os.path.dirname(added[0])),
                  ", +%d more" % (len(added) - 1) if len(added) > 1 else ""))
 
-    # ★ WITHOUT A VISIBLE GPU, TWO OF THE FOUR CUDA BUILDS DIE WITH A BARE IndexError.
+    # Without a visible GPU, two of the four CUDA builds die with a bare IndexError.
     #   torch's _get_cuda_arch_flags() enumerates the VISIBLE devices when
     #   TORCH_CUDA_ARCH_LIST is unset; with none visible the list comes back EMPTY and it does
     #       arch_list[-1] += '+PTX'   ->   IndexError: list index out of range
@@ -677,7 +675,7 @@ def fetch_checkpoints(skip: bool) -> None:
 def foreign_copies() -> list:
     """Vendored packages this environment imports from OUTSIDE this checkout.
 
-    ★ WHY THIS EXISTS. On the machine the release was built, `import gsplat` resolved to a
+    On the machine the release was built, `import gsplat` resolved to a
       SIBLING checkout, not to third_party/object-gsplat -- and that masked a real defect for
       weeks: `detect_outliers.py` was an untracked file in the sibling, so every stage that
       imports it worked here and had NEVER worked in a clone. We were verifying code we do
@@ -698,7 +696,7 @@ def foreign_copies() -> list:
         "        mod = importlib.import_module(m)\n"
         "    except Exception:\n"
         "        continue\n"
-        # ★ __file__ IS None FOR SOME PACKAGES and os.path.realpath('') returns the CWD, so a
+        # __file__ is None for some packages and os.path.realpath('') returns the CWD, so a
         #   __file__-only probe reports the working directory as the install location. The tell
         #   was two packages reporting the IDENTICAL bogus path; fall back to __path__.
         "    f = getattr(mod, '__file__', None)\n"
@@ -774,7 +772,7 @@ def report(il: bool, after_install: bool = False, skipped_checkpoints: bool = Fa
                            "/usr/local/cuda")
                           if r and os.path.isfile(os.path.join(r, "bin", "nvcc"))), None))
             good = bool(n) and quiet([n, "--version"])
-            # ★ nvcc RUNNING IS NOT nvcc BEING ABLE TO COMPILE. Both 2026-12-02 clean-install
+            # nvcc running is not nvcc being able to compile. Both clean-install
             #   failures got past `nvcc --version` and died in the compiler: one on a torch it
             #   should never have resolved, one on <nv/target> sitting three directories from
             #   where nvcc looks. So check the header the CUDA toolkit's own cuda_fp16.h
@@ -806,7 +804,7 @@ def report(il: bool, after_install: bool = False, skipped_checkpoints: bool = Fa
             if not good:
                 why = why + "\n      " + detail
         elif label == "ffmpeg":
-            # ★ ENCODE SOMETHING, DO NOT JUST ASK FOR THE VERSION. What prep needs is an h264
+            # Encode something rather than asking for the version. What prep needs is an h264
             #   mp4 (`merged.mp4`, which the scene stage then REQUIRES), and this project has
             #   already lost that once: a GLIBC-broken ffmpeg in the generation environment
             #   meant merged.mp4 was never written, prep still exited 0, and it surfaced hours
@@ -841,7 +839,7 @@ def report(il: bool, after_install: bool = False, skipped_checkpoints: bool = Fa
         print("        Fine if deliberate. To use this checkout's copies:\n"
               "            python -m pip install -e third_party/<repo> --no-deps")
 
-    # ★ WHAT MAY SET THE EXIT CODE, AND WHY THIS MATTERS MORE THAN IT LOOKS. Only things
+    # What may set the exit code. Only things
     #   install.py actually INSTALLS may fail it (see NOT_OURS) -- and that has to include
     #   "you told me not to". With --no-checkpoints the weights are DEFERRED, not missing, so
     #   counting them blocking made a completely successful install exit 1.
@@ -878,7 +876,7 @@ def vendor_pycolmap_scene() -> None:
     bindings for Reconstruction/Image/Camera, and the pure-python one for SceneManager. The two
     SceneManager call sites try `pycolmap` first and fall back to `pycolmap_scene`.
 
-    ★ It comes from a GIT URL, not from PyPI, and this step used to ask pip for
+    It comes from a git URL, not from PyPI, and this step used to ask pip for
       `pycolmap==0.0.1`. That version is NOT on PyPI -- the index starts at 0.4.0 and every
       release there is the compiled COLMAP binding. So the step could only ever have failed,
       and a fresh install would have had no SceneManager at all: object splat training and
@@ -938,7 +936,7 @@ def main() -> int:
     if a.check:
         return report(a.il)
 
-    # ★★★ NO PIP IN A FRESH CONDA-FORGE ENV, AND THE DOCS WALKED READERS INTO IT.
+    # A fresh conda-forge env has no pip, and the docs walked readers into it.
     #     `conda create -n <env> python=3.10 -c conda-forge` installs python AND NOTHING ELSE
     #     -- no pip, no setuptools. Measured 2026-12-02 by building exactly the environment
     #     docs/install.md prescribed: `conda list` showed one package. Everything below is
@@ -962,7 +960,7 @@ def main() -> int:
         if not (os.path.isdir(d) and os.listdir(d)):
             sys.exit("install.py: third_party/imitation is empty.\n"
                      "      git submodule update --init third_party/imitation")
-        # ★ WHICH ENVIRONMENT IS THIS? --il installs into the interpreter it is run with, and
+        # Which environment is this? --il installs into the interpreter it is run with, and
         #   the two environments exist precisely because their torch pins conflict. Run with
         #   the generation interpreter it used to quietly add the trainer to the environment
         #   Isaac lives in, and the only hint was a later report line.
@@ -1006,20 +1004,20 @@ def main() -> int:
     # Isaac and torch are the precondition for everything else, and installing on top of a
     # wrong torch wastes the whole run.
     if not ok("import torch; assert torch.__version__.startswith('2.6')"):
-        # ★ WHICH OF THE TWO CAUSES IS IT? "No torch here" means either BEHAVIOR-1K has not
+        # Which of the two causes is it? "No torch here" means either BEHAVIOR-1K has not
         #   been run, or it HAS and this interpreter is not the environment it ran in -- and
         #   sending the second reader back to `./setup.sh` costs them the longest step in the
         #   install for nothing. A conda environment has a conda-meta directory; the system
         #   python does not, which is exactly the forgot-to-activate case.
         in_conda = os.path.isdir(os.path.join(sys.prefix, "conda-meta"))
         first = ("" if in_conda else
-                 "\n  ★ AND THIS INTERPRETER IS NOT A CONDA ENVIRONMENT, so the likeliest cause\n"
+                 "\n  This interpreter is not a conda environment, so the likeliest cause\n"
                  "    is simply that one is not activated. If you have already installed:\n\n"
                  "        conda activate momasplat_gen        # or your own env name\n"
                  "        python install.py\n\n"
                  "    Only if you have NOT installed yet:\n")
-        # ★★★★★ AND THE THIRD CAUSE IS THE ONE THAT ACTUALLY HAPPENS, MEASURED 2026-12-03 ON
-        #   A FULL CLEAN RUN OF THE DOCUMENTED ORDER. BEHAVIOR-1K installs the pinned torch
+        # The third cause is the one that actually happens, on every clean run of the
+        #   documented order. BEHAVIOR-1K installs the pinned torch
         #   ONLY inside `if [ "$NEW_ENV" = true ]` (setup.sh lines 193-233), i.e. only when you
         #   let it create its own `behavior` environment. The documented order creates the
         #   environment itself, so that whole block -- torch==2.6.0+cu124, numpy<2,
@@ -1066,7 +1064,7 @@ def main() -> int:
             sys.exit(
                 "install.py: this environment has torch %s, and everything below is built\n"
                 "  against 2.6.0+cu124.%s\n"
-                "  ★ HOW THIS HAPPENS, AND IT IS NOT YOUR MISTAKE: BEHAVIOR-1K's setup.sh\n"
+                "  How this happens, and it is not your mistake: BEHAVIOR-1K's setup.sh\n"
                 "    installs the pinned torch ONLY under --new-env. If you created the\n"
                 "    environment yourself, as the install page says, that step is skipped and\n"
                 "    isaacsim (which asks only for torch>=2.5.1) pulls the newest one.%s\n\n"
@@ -1085,7 +1083,7 @@ def main() -> int:
     print("\n== CUDA toolkit ==")
     ensure_cuda_toolkit()
 
-    # ★ NOTHING INSTALLED h5py, AND EVERY CAPTURE IS AN .h5 FILE. Measured 2026-12-02: a
+    # Nothing installed h5py, and every capture is an .h5 file. A
     #   clean install finished and `momasplat check` reported "pipeline imports" MISSING with
     #   ModuleNotFoundError: No module named 'h5py'. It was never noticed because omnigibson
     #   pulls h5py in, so the environment this was developed in has had it all along -- and
@@ -1094,7 +1092,7 @@ def main() -> int:
     #   hydra-core and omegaconf are the same story one level along: sam2 is installed --no-deps
     #   (its pins would move torch), so `import sam2` fails on hydra, and omnigibson was
     #   supplying that too.
-    #   ★ AND numpy IS NAMED HERE, NOT LEFT TO THE CONSTRAINT FILE. Measured 2026-12-02, the
+    #   numpy is named here rather than left to the constraint file. The
     #     constraint ALONE DID NOT TAKE: env/constraints.txt pins numpy<2, the install ran
     #     clean, and the environment still had numpy 2.2.6. pip's -c applies to what it
     #     RESOLVES, and h5py asks for numpy>=1.19, which 2.2.6 already satisfied -- so numpy
@@ -1102,7 +1100,7 @@ def main() -> int:
     #     pip is choosing; it does not revisit one that is already good enough.
     #     This must also stay AHEAD of the CUDA builds below, so the extensions are compiled
     #     against the numpy they will be imported beside.
-    #   ★ natsort IS THE SAME STORY AGAIN, FOUND 2026-12-04 BY GENERATING FROM A CLONE.
+    #   natsort is the same story again, found by generating from a clone.
     #     `from natsort import natsorted` is a direct import of h5_utils.py, compute_cam_delta.py
     #     and ik_pipeline_with_rotation.py -- i.e. the generation path -- and NOTHING installed
     #     it. It is in env/requirements-freeze.txt, which this installer does not read, and the
@@ -1114,7 +1112,7 @@ def main() -> int:
 
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
-    # ★ object-gsplat's OWN DEPENDENCIES, AND THEY ARE ON THE GENERATION PATH -- NOT just the
+    # object-gsplat's own dependencies, and they are on the generation path -- not just the
     #   training path, which is why leaving them out looked harmless. Found 2026-12-04, the
     #   third dependency defect in three days, by generating from a clone:
     #       compute_centroids.py -> processing_utils/object_render_utils.py:50 builds a path at
@@ -1124,13 +1122,13 @@ def main() -> int:
     #   The clone-built env died with ModuleNotFoundError: No module named 'tyro' after the
     #   sampler had already started. third_party/object-gsplat/examples/requirements.txt lists
     #   them; nothing read it, exactly like env/requirements-freeze.txt and natsort.
-    #   ★ NOT installed from that file directly, deliberately: its first line is
+    #   Not installed from that file directly, deliberately: its first line is
     #     git+.../rmbrualla/pycolmap, which is the PURE-PYTHON pycolmap. Installing it would
     #     overwrite the OFFICIAL pycolmap bindings that the Sim(3) bridge and the object frame
     #     filter need -- the two-packages-one-import-name trap this release already works
     #     around by vendoring the pure-python one as `pycolmap_scene`.
-    #   ★ `splines` IS IN THIS LIST BECAUSE I TOOK IT OUT AND GENERATION BROKE, WHICH IS THE
-    #     REUSABLE PART. I dropped it on the grounds that nothing in object-gsplat imports it
+    #   `splines` is in this list because taking it out broke generation, which is the
+    #     reusable part. I dropped it on the grounds that nothing in object-gsplat imports it
     #     -- true, and the wrong question. The importer is INSIDE nerfview:
     #         nerfview/__init__.py -> render_panel.py -> import splines
     #     and nerfview's own packaging does not declare it, so pip installed nerfview happily
@@ -1146,7 +1144,7 @@ def main() -> int:
     # Its CUDA submodules need our added #include <cstdint> / <float.h>; without them the
     # rasteriser does not compile against a current toolchain. Those are in the pinned commit.
     run(PIP + ["--no-deps", "-e", os.path.join(HERE, "third_party", "wild-gaussians")])
-    # ★ --no-build-isolation IS LOAD-BEARING HERE, and it was missing until 2026-12-02.
+    # --no-build-isolation is load-bearing here, and it was missing once.
     #   fused-ssim's pyproject.toml asks for an UNPINNED "torch" at build time, and pip's
     #   -c constraint does NOT reach inside a build-isolation environment. So pip resolved a
     #   fresh torch from PyPI (whatever is newest -- cu130 when this was found), setup.py
@@ -1157,7 +1155,7 @@ def main() -> int:
     if not built("fused_ssim_cuda", "fused-ssim"):
         run(PIP + ["--no-build-isolation", "--no-deps", "-e",
                    os.path.join(HERE, "third_party", "fused-ssim")])
-    # ★ THESE THREE WERE MISSING AND THEY ARE NOT OPTIONAL. wild-gaussians is installed
+    # These three were missing and they are not optional. wild-gaussians is installed
     #   --no-deps, so its two CUDA submodules came along for the ride on this machine and
     #   would not have come along anywhere else -- and wildgaussians/method.py line 25 does
     #   `from simple_knn._C import distCUDA2`, so the SCENE SPLAT cannot train without them.
@@ -1193,7 +1191,7 @@ def main() -> int:
         # libfaiss and libopenimageio are NOT pulled in automatically, and without them the
         # binary does not start at all -- measured: a conda install of colmap alone left this
         # environment with no libopenimageio and a colmap that could not load.
-        # ★ libfaiss MUST BE PINNED TO THE openblas BUILD, not just to a version.
+        # libfaiss must be pinned to the openblas build, not just to a version.
         #   conda-forge ships cpu_openblas_* and cpu_mkl_* for the same 1.10.0, and a fresh
         #   solve picked cpu_mkl -- which pulled mkl 2026.2.1 and left colmap with THREE
         #   libraries not found:
@@ -1201,7 +1199,7 @@ def main() -> int:
         #   The environment that works has cpu_openblas_hfcc2109_0 and links openblas with
         #   nothing missing. colmap itself was already build-pinned here; libfaiss was not,
         #   and a version alone does not identify a package when BLAS variants exist.
-        # ★★ numpy IS HELD HERE TOO, AND THE PIP PIN ALONE IS NOT ENOUGH -- measured
+        # numpy is held here too, and the pip pin alone is not enough -- measured
         #   2026-12-02, and it is the subtlest thing found today. This solve pulls numpy
         #   in transitively, as a CONDA package. pip then installed numpy 1.26.4 over it
         #   and reported success, leaving BOTH numpy-1.26.4.dist-info and
@@ -1223,7 +1221,7 @@ def main() -> int:
         # environment happens to be ACTIVE, which is usually base, while the pip half above
         # went into the environment that owns this interpreter. The two halves would then be
         # in different environments and COLMAP would not be importable where it is needed.
-        # ★ cuda-cudart MUST BE HELD HERE. Measured 2026-12-02 with conda's own dry run:
+        # cuda-cudart must be held here. Measured with conda's own dry run:
         #   without it this solve UPGRADES cuda-cudart 12.4.127 -> 12.9.79 as a transitive
         #   dependency, silently un-pinning what the toolkit step pinned and leaving the
         #   environment mixing 12.4 and 12.9 CUDA packages -- the same disagreement that
@@ -1270,7 +1268,7 @@ def main() -> int:
                "@2f23ca2ea9638cecad7f7220795210fc6b8353c3"])
 
     print("\n== video ==")
-    # ★ THIS STEP USED TO ONLY *REPAIR* ffmpeg AND NEVER INSTALL IT. A fresh environment has
+    # This step used to only repair ffmpeg and never install it. A fresh environment has
     #   none -- it is a conda package, nothing here pip-installs it -- so `have()` returned None,
     #   the libsystemd0 advice below was printed as the diagnosis (wrong: nothing was broken,
     #   it was absent) and the install ended with no ffmpeg. prep writes merged.mp4 with it and

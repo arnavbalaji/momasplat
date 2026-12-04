@@ -7,7 +7,7 @@ untracked file beside the importer works for whoever wrote it and has never work
 That is not hypothetical: `object-gsplat/detect_outliers.py` was exactly this, and it broke the
 scene stage's last sub-step -- after the splat had finished training -- for every reader.
 
-★ CALIBRATE IT BEFORE TRUSTING A CLEAN RESULT. "0 hits" is also what a broken detector prints.
+Calibrate it before trusting a clean result: "0 hits" is also what a broken detector prints.
   The known positive is reproducible in two commands:
       git -C third_party/object-gsplat rm --cached -q detect_outliers.py
       python tools/check_untracked_imports.py      # must flag it
@@ -57,6 +57,6 @@ for repo in repos:
             for cand in (cand_f, cand_p):
                 on_disk = os.path.isfile(os.path.join(repo, cand))
                 if on_disk and cand not in tr:
-                    print(f"★ {repo}/{rel}\n    imports '{mod}' -> {cand} EXISTS BUT IS UNTRACKED")
+                    print(f"  {repo}/{rel}\n    imports '{mod}' -> {cand} exists but is UNTRACKED")
                     hits += 1
 print(f"\n{hits} untracked-but-imported module(s)")

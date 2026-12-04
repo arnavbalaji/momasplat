@@ -3,7 +3,7 @@
 
 Run from the repository root:   python tools/check_release_committed.py
 
-★ WHY THIS EXISTS, 2026-12-03. Generation failed from a fresh clone on a hardcoded
+Generation once failed from a fresh clone on a hardcoded
   `/data-local/<user>/pipeline-momasplat`. That path had ALREADY been fixed in the working
   tree here -- `tools/check_hardcoded_paths.py` had found it and the fix was sitting on disk --
   but the submodule commit was never made, so the fix existed only on the author's machine.
@@ -48,7 +48,7 @@ def dirty_tracked(repo, ignore_paths=()):
     the submodule (captured in patches/). A submodule whose HEAD has genuinely MOVED is a
     different thing and still reported -- that one needs a parent commit.
     """
-    # ★ NOT via git() above: that helper strips stdout, which eats the leading status column
+    # Not via git() above: that helper strips stdout, which eats the leading status column
     #   of the FIRST porcelain line, so a fixed `line[3:]` then chops a character off the path
     #   ('hird_party/...'). Only the first line is affected, which is exactly the kind of bug
     #   that hides until the line you care about happens to be first. It did here.
@@ -120,7 +120,7 @@ def main():
         notes = []
         dirty = dirty_tracked(repo, benign if name == "(parent)" else ())
         if dirty:
-            # ★ A MODIFIED VENDORED REPO IS NOT AUTOMATICALLY A DEFECT. Repos we do not fork
+            # A modified vendored repo is not automatically a defect. Repos we do not fork
             #   ship their changes through patches/<name>.patch, which is the designed path;
             #   BEHAVIOR-1K is modified here on purpose and is captured there. Calibrated on
             #   that known-good case -- a check that fires on a correct setup is worse than
@@ -148,7 +148,7 @@ def main():
 
         if notes:
             problems += 1
-            print(f"★ {name}")
+            print(f"  {name}")
             for n in notes:
                 print(f"    {n}")
 
@@ -159,7 +159,7 @@ def main():
             continue
         if not branches:
             problems += 1
-            print(f"★ {path}: the parent records commit {sha}, which is on NO pushed branch "
+            print(f"  {path}: the parent records commit {sha}, which is on no pushed branch "
                   f"of the submodule.")
             print( "    A clone of the parent will fail to check this submodule out. Push the "
                    "submodule FIRST, then the parent.")

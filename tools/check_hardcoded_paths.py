@@ -14,7 +14,7 @@ constant, so an unfiltered walk reports every module whose header merely mention
 non-comment lines in .sh. Configs are excluded -- their `root:` is overridable with
 MOMASPLAT_ROOT by design.
 
-★ EACH HIT IS CLASSIFIED, and the classification is the useful part: a hit with an
+Each hit is classified, and the classification is the useful part: a hit with an
   `isdir`/`exists` test just above it is a FALLBACK (the sibling is resolved from __file__
   first, the old path kept as a last resort), which is the pattern to convert bare hits into.
   Only "BARE" hits are defects.
@@ -35,7 +35,7 @@ def classify(path, lineno):
         lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
     except Exception:
         return "BARE"
-    # ★ LOOK BELOW AS WELL AS ABOVE. The fallback is often written as a loop or a ternary with
+    # Look below as well as above. The fallback is often written as a loop or a ternary with
     #   the guard UNDER the literal, so an above-only window misreads correctly fixed code --
     #   it misread this repository's own render_sample_viz.py.
     ctx = "\n".join(lines[max(0, lineno - 7):lineno + 4])
@@ -95,7 +95,7 @@ def main():
                     tree = ast.parse(text)
                 except SyntaxError:
                     continue
-                # ★ A DOCSTRING IS A STRING CONSTANT, so an ast.Constant walk flags prose.
+                # A docstring is a string constant, so an ast.Constant walk flags prose.
                 #   Collect the docstring nodes and skip them, or every module that MENTIONS a
                 #   path in its header reads as a defect -- which is how this tool first
                 #   reported arm_fk.py and head_fk.py.
@@ -126,13 +126,13 @@ def main():
                 who = referenced_by(repo, rel, repos)
                 if who:
                     reachable += 1
-                    print(f"★ {repo}/{rel}:{lineno}  {snippet[:72]}")
+                    print(f"  {repo}/{rel}:{lineno}  {snippet[:72]}")
                     print(f"      referenced by: {', '.join(who[:3])}")
                 else:
                     unreached.append(f"{repo}/{rel}:{lineno}")
     print(f"\n{bare} bare, {fallback} fallback (sibling resolved first)")
     if unreached:
-        # ★ NOISE IS WHAT KILLS A CHECK. Most bare hits live in scratch and demo scripts that
+        # Noise is what kills a check. Most bare hits live in scratch and demo scripts that
         #   nothing in the release invokes, so listing them all buries the two that matter.
         print(f"{len(unreached)} of the bare ones are in files no other tracked file "
               f"references, so nothing invokes them:")
@@ -141,7 +141,7 @@ def main():
     print("\nA bare hit in code something references is the defect; convert it to the "
           "fallback form\n(resolve the sibling from __file__, keep the old path as a "
           "last resort).")
-    # ★ THIS IS A REPORT, NOT A GATE, AND IT EXITS 0 ON PURPOSE. Name-based reachability
+    # This is a report, not a gate, and it exits 0 on purpose. Name-based reachability
     #   cannot separate "something invokes this" from "a cluster of scratch scripts reference
     #   each other" -- tried transitively from the release's entry points and the island still
     #   came out live. A check that always fails is as useless as one that never does, so it
