@@ -609,10 +609,38 @@ def _ensure_object_sparse(cfg: dict) -> None:
     import shutil
     root = (cfg.get("object") or {}).get("model_root") or cfg.get("object_root")
     if not root:
-        # Derive it the way the object stage does: <input_dir>/filtered_obj_*
+        # Name it the way the object stage does -- run_object_gsplat.py builds
+        #     filtered_obj_{object_index}{suffix}_all_{iou_threshold}
+        # A glob plus cands[0] took the ALPHABETICALLY FIRST directory instead, so a tree with
+        # more than one arm in it got the wrong one: with filtered_obj_0_all_0.5 beside
+        # filtered_obj_0nocrop_all_0.5, '_' sorts before 'n' and the suffixed arm never got its
+        # own `sparse`. Generation then fails in gsplat's loader with "no cameras file found",
+        # which is the error this function exists to prevent.
         import glob as _g
+        _o = cfg.get("object") or {}
+        _idx = _o.get("object_index", 0)
+        _sfx = _o.get("suffix", "") or ""
+        _iou = _o.get("iou_threshold", 0.5)
+        canon = os.path.join(cfg["input_dir"], f"filtered_obj_{_idx}{_sfx}_all_{_iou}")
         cands = sorted(_g.glob(os.path.join(cfg["input_dir"], "filtered_obj_*")))
-        root = cands[0] if cands else None
+        if os.path.isdir(canon):
+            root = canon
+            others = [c for c in cands if c != canon]
+            if others:
+                print(f"[momasplat] {len(others)} other object model root(s) present "
+                      f"({', '.join(os.path.basename(c) for c in others)}); using "
+                      f"{os.path.basename(canon)}, which object_index={_idx}, "
+                      f"suffix={_sfx!r} and iou_threshold={_iou} name.")
+        elif len(cands) == 1:
+            root = cands[0]
+        elif cands:
+            print(f"[momasplat] object sparse/: {canon} is not there and {len(cands)} other "
+                  f"object model roots are ({', '.join(os.path.basename(c) for c in cands)}). "
+                  "Refusing to guess -- set object.model_root, or check object_index/suffix/"
+                  "iou_threshold against the directory the object stage wrote.")
+            return
+        else:
+            root = None
     if not root or not os.path.isdir(root):
         print("[momasplat] object sparse/: no object model root found; nothing to do")
         return
