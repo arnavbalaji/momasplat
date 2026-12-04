@@ -54,5 +54,4 @@ nav:
   - Quickstart: quickstart.md
   - Pipeline: pipeline.md
   - Policy learning: policy-learning.md
-  - Differences from the paper: deviations.md
   - Troubleshooting: troubleshooting.md
