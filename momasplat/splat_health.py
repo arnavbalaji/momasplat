@@ -1,36 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Is a trained scene splat usable, or is it opacity-collapsed?
+"""Decide whether a trained scene splat is usable or opacity-collapsed.
 
-WHY THIS EXISTS (2026-10-26; measured across the whole box 2026-11-09). A full-capture run
-completed, PASSED EVERY GATE, and produced unusable video -- the scene rendered BLACK. The
-cause is a schedule collision, not a training failure:
-
-    opacity_reset_interval: 5000     densify_until_iter: 35000     iterations: 50000
-
-and nerfbaselines writes a checkpoint every 5000 steps, so every checkpoint taken WHILE
+Checkpoints are written every ``opacity_reset_interval`` steps, so one taken while
 densification is still running lands just after an opacity reset, before the model regrows.
-Opacity resets stop when densification stops, so the first healthy checkpoint is the first one
-at or after `densify_until_iter`.
+Its maximum alpha is a few percent and it renders black. Only checkpoints at or after
+``densify_until_iter`` are usable, and the iteration number does not transfer between runs --
+what matters is the position relative to the last reset, so this reads the stored parameters
+rather than guessing from the filename.
 
-MEASURED over all 77 scene checkpoints on this box -- 45 of them (58%) are collapsed, and the
-boundary is identical in every tree this pipeline built:
-
-    runs/scratch_real      5000..30000 DEAD      35000,40000,45000,50000 ok
-    runs/scratch_sim       5000..30000 DEAD      35000,40000,45000,50000 ok
-    runs/scratch_sim_full  5000..30000 DEAD      35000,40000,45000,50000 ok
-    runs/scratch_sim_v2    5000..30000 DEAD      35000,40000,45000,50000 ok
-    real_bottle_pipeline   5000..30000 DEAD      35000,40000,45000,50000 ok
-    nave_scene_splat       -- none --            5000,10000,15000 ok   <- DIFFERENT SCHEDULE
-
-★ The cut is 35000 = `densify_until_iter`, NOT 40000 as an earlier note in CLAUDE.md said.
-★ And the ITERATION NUMBER DOES NOT TRANSFER BETWEEN RUNS. `nave_scene_splat` is healthy at
-  5000 because it was trained on another schedule. What transfers is the position relative to
-  the last opacity reset, which is why this reads the stored parameters instead of guessing
-  from the filename.
-
-A splat problem shows in the STORED PARAMETERS long before anything is rendered, which is what
-makes this cheap and non-circular: it reads `point_cloud.ply` (~28 MB) rather than the `.pth`
-(~515 MB), and only the opacity column of it.
+Reads the opacity column of ``point_cloud.ply`` (~28 MB), not the ``.pth`` (~515 MB), and
+renders nothing. See ``notes/reproduce.md`` for the measurements behind the cut.
 """
 import os
 import re
@@ -38,14 +17,23 @@ import glob
 
 import numpy as np
 
-# Calibrated 2026-11-09 on this box: healthy checkpoints measure alpha_max 0.9945-1.0000,
-# collapsed ones 0.0100-0.0237. The detector therefore discriminates by a factor of ~100, and
-# this cut sits an order of magnitude from both sides.
+# Healthy checkpoints measure alpha_max 0.9945-1.0000 and collapsed ones 0.0100-0.0237, so
+# this cut sits an order of magnitude from either side.
 DEAD_ALPHA_MAX = 0.10
 
 
-def read_opacity_logits(ply_path):
-    """The opacity column of a gaussian-splat PLY, as raw (pre-sigmoid) logits."""
+def read_opacity_logits(ply_path: str) -> np.ndarray:
+    """Read the opacity column of a gaussian-splat PLY.
+
+    Args:
+        ply_path: Path to a ``binary_little_endian`` PLY written by the splat trainer.
+
+    Returns:
+        One raw (pre-sigmoid) logit per gaussian.
+
+    Raises:
+        ValueError: The file is not a PLY this can parse, or has no opacity property.
+    """
     with open(ply_path, "rb") as f:
         head = b""
         while b"end_header" not in head:
@@ -76,8 +64,19 @@ def read_opacity_logits(ply_path):
     return a.reshape(n, ncol)[:, col]
 
 
-def health(ck_dir):
-    """Alpha statistics for one checkpoint directory. Raises on an unreadable checkpoint."""
+def health(ck_dir: str) -> dict:
+    """Summarise one checkpoint's opacity.
+
+    Args:
+        ck_dir: A checkpoint directory holding ``point_cloud.ply``.
+
+    Returns:
+        Dict with the ply path, gaussian count, ``alpha_max``, ``alpha_mean``,
+        ``frac_gt_half`` and a ``dead`` flag.
+
+    Raises:
+        ValueError: No readable PLY in the directory.
+    """
     ply = os.path.join(ck_dir, "point_cloud.ply")
     if not os.path.isfile(ply):
         cand = sorted(glob.glob(os.path.join(ck_dir, "*.ply")))
@@ -96,12 +95,18 @@ def health(ck_dir):
     }
 
 
-def describe(ck_dir):
-    """(dead, message) for a checkpoint, or (False, None) when it cannot be judged.
+def describe(ck_dir: str):
+    """Judge a checkpoint for the generation pre-flight.
 
-    Never raises: a checkpoint this cannot read must not block a run, because the collapse is
-    the thing being guarded against and "unreadable" is a different problem with its own
-    errors downstream.
+    Never raises. A checkpoint this cannot read must not block a run: the collapse is the
+    thing being guarded against, and "unreadable" is a different problem that surfaces with
+    its own errors downstream.
+
+    Args:
+        ck_dir: A checkpoint directory.
+
+    Returns:
+        ``(dead, message)``, or ``(False, None)`` when the checkpoint cannot be judged.
     """
     try:
         h = health(ck_dir)

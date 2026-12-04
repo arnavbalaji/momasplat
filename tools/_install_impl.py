@@ -922,6 +922,8 @@ def main() -> int:
                     help="print every command without running any of them")
     ap.add_argument("--no-checkpoints", action="store_true", dest="no_checkpoints",
                     help="do not download the model weights (~7.5 GB)")
+    ap.add_argument("--fix-torch", action="store_true", dest="fix_torch",
+                    help="replace a wrong torch with the pinned 2.6.0+cu124 and carry on")
     ap.add_argument("--rebuild", action="store_true",
                     help="recompile the CUDA extensions even if they already import")
     ap.add_argument("--il", action="store_true",
@@ -1043,6 +1045,20 @@ def main() -> int:
                                   "assert torch.__version__.startswith('2.6')"):
                 sys.exit("install.py: the torch install did not take; stopping before the "
                          "steps that compile against it.")
+        elif a.fix_torch:
+            # The documented order reaches here EVERY time: BEHAVIOR-1K's setup.sh installs the
+            # pin only under --new-env, so an environment you made yourself ends up on whatever
+            # isaacsim resolves. Replacing torch after Isaac is installed is safe -- omnigibson
+            # still imports and torch.cuda.is_available() comes back True.
+            print("\n== torch ==")
+            print(f"  --fix-torch: replacing torch {found} with the pinned 2.6.0+cu124 "
+                  "(~2.5 GB):")
+            run(PIP[:3] + ["install", "torch==2.6.0+cu124", "torchvision==0.21.0+cu124",
+                           "--index-url", "https://download.pytorch.org/whl/cu124"])
+            if not DRY and not ok("import torch; "
+                                  "assert torch.__version__.startswith('2.6')"):
+                sys.exit("install.py: --fix-torch did not take; stopping before the steps "
+                         "that compile against torch.")
         else:
             # Only claim this when the version string actually says cu13: a CPU build has no
             # "+cu12" either, and telling someone their CPU wheels are cu13 is just wrong.
@@ -1054,7 +1070,9 @@ def main() -> int:
                 "    installs the pinned torch ONLY under --new-env. If you created the\n"
                 "    environment yourself, as the install page says, that step is skipped and\n"
                 "    isaacsim (which asks only for torch>=2.5.1) pulls the newest one.%s\n\n"
-                "  Put the pin back, then run this again:\n\n"
+                "  Let install.py put the pin back and carry straight on:\n\n"
+                "      python install.py --fix-torch\n\n"
+                "  Or do it by hand, then run this again:\n\n"
                 "      python -m pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124 \\\n"
                 "          --index-url https://download.pytorch.org/whl/cu124\n"
                 % (found, first,
