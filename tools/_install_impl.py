@@ -234,6 +234,19 @@ def checks(il: bool):
          "the pipeline's own entry points. This is the check that catches a LAYOUT problem "
          "rather than a missing package -- a repo that is present but not where a stage looks "
          "for it, which is how the submodule conversion broke generation once"),
+        # ★ ADDED 2026-12-04 BECAUSE "pipeline imports" SAID [ok] IN AN ENVIRONMENT THAT COULD
+        #   NOT RUN GENERATION. The compositor and compute_centroids rebuild the splat Runner by
+        #   importlib-exec'ing object-gsplat/examples/simple_trainer.py, whose path is built at
+        #   RUNTIME -- so no import of ours mentions it and nothing above exercises it. It died
+        #   on tyro, then on splines, each time after the sampler had already started.
+        #   `splines` is the instructive one: nothing WE ship imports it, nerfview does, and
+        #   nerfview's own packaging fails to declare it, so pip reported success.
+        #   ⇒ The only honest test of a dynamic entry point is to import it. tools/
+        #     check_missing_deps.py does the same thing more thoroughly for a maintainer.
+        ("object splat loader", None,
+         "the compositor and compute_centroids importlib-exec object-gsplat's simple_trainer.py "
+         "to rebuild the splat Runner, so EVERY generation run executes its module-level "
+         "imports. A package missing here surfaces minutes into a run, after the sampler"),
         ("ffmpeg", None,
          "prep writes merged.mp4 and the scene stage REQUIRES it. A broken ffmpeg makes prep "
          "print an error and still exit 0, so this surfaces hours later as a missing file"),
@@ -711,6 +724,34 @@ def foreign_copies() -> list:
     return bad
 
 
+def object_splat_loader_ok():
+    """Import object-gsplat's simple_trainer.py exactly as the pipeline does.
+
+    Its path is built at runtime in processing_utils/object_render_utils.py, so nothing static
+    reaches it, and it is on the GENERATION path -- compute_centroids and the compositor both
+    rebuild the splat Runner from it. Run it in a subprocess so a heavy or failing import
+    cannot take this check down with it.
+    """
+    f = os.path.join(HERE, "third_party", "object-gsplat", "examples", "simple_trainer.py")
+    if not os.path.isfile(f):
+        return False, ("third_party/object-gsplat is empty -- "
+                       "git submodule update --init --recursive")
+    code = ("import importlib.util, sys\n"
+            f"sys.path.insert(0, {os.path.dirname(f)!r})\n"
+            f"s = importlib.util.spec_from_file_location('_check', {f!r})\n"
+            "m = importlib.util.module_from_spec(s)\n"
+            "s.loader.exec_module(m)\n")
+    try:
+        r = subprocess.run([sys.executable, "-c", code],
+                           capture_output=True, text=True, timeout=600)
+    except Exception as e:
+        return False, f"could not run the import check: {e}"
+    if r.returncode == 0:
+        return True, ""
+    lines = [l for l in (r.stderr or "").strip().splitlines() if l.strip()]
+    return False, (lines[-1] if lines else f"exited {r.returncode}")
+
+
 def report(il: bool, after_install: bool = False, skipped_checkpoints: bool = False) -> int:
     print(f"\nMoMaSplat install check  ({sys.executable})\n")
     bad = []
@@ -758,6 +799,10 @@ def report(il: bool, after_install: bool = False, skipped_checkpoints: bool = Fa
                     os.path.relpath(p, HERE) for p in miss)
         elif label == "pipeline imports":
             good, detail = pipeline_imports_ok()
+            if not good:
+                why = why + "\n      " + detail
+        elif label == "object splat loader":
+            good, detail = object_splat_loader_ok()
             if not good:
                 why = why + "\n      " + detail
         elif label == "ffmpeg":
