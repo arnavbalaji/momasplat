@@ -44,17 +44,33 @@ manipulation demos into one model (`configs/recon_scratch_sim*.yaml`).
 **Frame selection uses IoU 0.5; §6.2.2 says 0.8.**
 
 **`center_crop` is not in the paper at all.** It was added in an upstream commit ("added the
-option of center cropping"). We keep it because on real data it is **functionally necessary, not
-cosmetic**:
+option of center cropping"). Whether it is *necessary* depends entirely on the staging, and this
+file used to say "functionally necessary, not cosmetic" on the strength of one of the two
+measurements below.
 
-> Uncropped, the masked object occupies 2.5% of a 1920×1080 frame. VGGT downsamples to ~518 px on
-> the long side, leaving roughly **60×60 px** of object; keypoints land on white background and
-> the pipeline's own `white_bg_mask` discards them — **19 of 400 frames registered, 0 navigation
-> frames**. Cropping to 1080² gives ~109×109 px, about 4× the pixel area.
+> **On a POOLED 46-demo reconstruction**, uncropped, the masked object occupies 2.5% of a
+> 1920×1080 frame. VGGT downsamples to ~518 px on the long side, leaving roughly **60×60 px** of
+> object; keypoints land on white background and the pipeline's own `white_bg_mask` discards
+> them — **19 of 400 frames registered, 0 navigation frames**. Cropping to 1080² gives
+> ~109×109 px, about 4× the pixel area.
 
-Cite *that*, not the commit, when disclosing this. The paper-faithful configuration is
-`center_crop: false`, `iou_threshold: 0.8`, `use_ba: true`; the centre-crop path is kept as a
-comparison arm and should not be described as paper-faithful.
+> ★ **MEASURED 2026-12-03 ON THE 4-DEMO TREE THE DOCS ACTUALLY DESCRIBE, and it does not
+> reproduce that collapse.** One variable changed against `real_scratch`, `iou_threshold` left
+> at 0.5 in both arms:
+>
+> | | submitted | BA-registered | view angle (median) | gauge IoU | render IoU |
+> |---|---|---|---|---|---|
+> | `center_crop: true` | 55 | 43 | 2.7° | 0.899 | **0.858** |
+> | `center_crop: false` | 59 | **59** | **10.2°** | 0.867 | **0.823** |
+>
+> Uncropped registers **every frame it submits** and gives four times the angular baseline, and
+> still places slightly worse — a cost of ~0.035 render IoU, not a failure. ⇒ **THE 19-of-400
+> FIGURE IS ABOUT POOLING, NOT ABOUT CROPPING.** Quoting it as a blanket justification
+> overstates the case and closes a door a reader is entitled to walk through.
+
+Cite the measurement that matches *your* staging. The paper-faithful configuration is
+`center_crop: false`, `iou_threshold: 0.8`, `use_ba: true` — and note that the `iou_threshold`
+half of that is the one that genuinely fails here (placement 0.005; see above).
 
 **14 registered frames per demo is normal.** The project's own reference working run registered
 14 of 24 submitted frames for *one* demo. §6.3's Umeyama fit needs only ≥3 cameras. Do not pool
@@ -80,6 +96,19 @@ Sim(3) this code fits is uniform, as the paper specifies.
 0.106 for the Sim(3) placement.
 
 **An upright prior** on the object's long axis.
+
+> ★ **RE-MEASURED BOTH WAYS ON BOTH DOMAINS, 2026-12-03**, with `MOMASPLAT_UPRIGHT_PRIOR=0`
+> (added for exactly this A/B). The 0.194 → 0.468 figure further down this file was taken under
+> code since fixed and should not be quoted:
+>
+> | | prior ON | prior OFF | |
+> |---|---|---|---|
+> | sim demo_8 (`scratch_sim_v2`) | **0.838** | 0.775 | load-bearing |
+> | real demo_59 (`real_scratch`) | **0.899** | 0.899 | inert — identity wins anyway |
+>
+> So it stays ON by default: it earns its place on sim and costs nothing on real. **Neither row
+> generalises** — whether the prior helps is a property of how good that tree's 6.3 rotation
+> already is, which is why it is a switch rather than a removal.
 
 > ⚠ **The bridge is per-demo and must stay per-demo** — odometry resets each episode, so using
 > one demo's Sim(3) for another is wrong by construction.
@@ -193,8 +222,13 @@ the degenerate form a parked base forces. Nothing in the chain reads `obs/left` 
 > and `nav_from_man_approach`, which offers each manipulation demo's **own** driving approach — a
 > moving camera watching a static object in the same episode) fixed the fit's conditioning and did
 > **not** fix the rotation. Searching orientation inside the placement did help, 0.194 → 0.468.
-> Neither reaches real's 0.847, so the from-scratch sim object is still an open issue; see
-> [Troubleshooting](../docs/troubleshooting.md) for what the measurements have ruled out.
+>
+> ★ **THAT TABLE AND THE 0.194 → 0.468 ARE HISTORY, NOT CURRENT NUMBERS.** They predate the
+> scene_up correction, the renderer-camera fix and the 2026-12-03 scale-screen fix. On the tree
+> that superseded this one (`scratch_sim_v2`) sim demo_8 now places at **0.838**, against real's
+> 0.899 — so the gap is ~0.06, not the 0.38 these rows imply. Quote the current figures from the
+> upright-prior section above; these are kept only because the *reasoning* about rotation being
+> inherited from §6.3 is still correct and still the thing to check first.
 
 **Result**, IoU against the recorded mask across the task: 0.845 / 0.849 / 0.831 / 0.777 / 0.550
 (the last is where the gripper occludes the bottle), silhouette centre within 10–13 px. Against
