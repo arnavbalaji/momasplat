@@ -1370,7 +1370,11 @@ does not get.
   appears minutes into a generation run.
   `check_docs_commands` walks every `momasplat ...` line in the docs against the real parser.
   It needs `momasplat.cli.build_parser()`, which is why that is a function rather than inline
-  in `main()`.
+  in `main()`. It checks flag VALUES as well as flag names, because the defect that prompted
+  it was a real flag with an impossible value: both the quickstart and `notes/reproduce.md`
+  told a reader to pass their own reconstruction config as `--domain`, which the generation
+  commands reject -- `--domain` is `sim` or `real` and the reader's own tree is the
+  `--variant`. A name-only check passes that line.
 ⇒ **BOTH ARE CALIBRATED BOTH WAYS, by hiding a package and by appending a fake command to a
   doc.** A checker that has only ever passed is indistinguishable from a broken one.
 

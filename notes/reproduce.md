@@ -192,12 +192,27 @@ propagates is the placement IoU in the next step.
 
 ---
 
-## 7. Placement and the object trajectory
+## 7. Point generation at the tree, then place the object
+
+`reconstruct` takes a reconstruction config; everything from here takes a **generation**
+config, selected by `--domain sim|real` plus `--variant`. One command writes that config from
+the reconstruction one:
 
 ```bash
-momasplat bridge       --domain <your_config> --demo demo_8 --offset <N> --scale <u/m>
-momasplat object-poses --domain <your_config> --demo demo_8
+momasplat new-variant --recon <your_config> --demo demo_8       # -> configs/<name>.yaml
 ```
+
+It resolves every tree-specific path, checks each is on disk, derives the scene vertical and
+scale where it can, and picks a scene checkpoint that is not opacity-collapsed. Read its
+warnings: an inherited `scene_units_per_metre` belongs to a *different* reconstruction, and
+every COLMAP model has its own arbitrary gauge.
+
+```bash
+momasplat bridge       --domain sim --variant <name> --demo demo_8 --offset <N> --scale <u/m>
+momasplat object-poses --domain sim --variant <name> --demo demo_8
+```
+
+`--domain` is `sim` or `real` and nothing else; your own tree is the `--variant`.
 
 `--offset` converts a global frame index to a demo-local one and **a wrong value is silent**.
 Measure it, do not derive it: for a manipulation demo it is `rng[2] - man_start_index`, and the
@@ -244,7 +259,7 @@ intersection without filling the union.
 ## 8. Generate, check, export
 
 ```bash
-momasplat generate --domain <your_config> --demo demo_8 --samples 4 --gpu 0
+momasplat generate --domain sim --variant <name> --demo demo_8 --samples 4 --gpu 0
 momasplat verify   --run <run_name>
 momasplat video    --run <run_name>
 ```

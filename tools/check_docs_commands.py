@@ -6,11 +6,13 @@ rendering, and the first person to notice is a reader following it. This walks e
 `momasplat ...` line in the docs and asks the argument parser whether that command and those
 flags exist.
 
-It found the quickstart telling a reader to reconstruct their own capture and then generate
-with `--domain sim`, which is this project's own live-tree config -- the `--variant` layer that
-connects the two appeared in one line of the docs. That is a different kind of error from the
-ones here (a real flag with the wrong value), so this does not replace reading the page; it
-catches the mechanical half.
+It checks flag values as well as flag names, because the defect that prompted it was a real
+flag with an impossible value: the quickstart and `notes/reproduce.md` both told a reader to
+pass their own reconstruction config as `--domain`, which the generation commands reject --
+`--domain` is `sim` or `real`, and the reader's own tree is the `--variant`.
+
+It still does not replace reading the page. A command can be spelled correctly, accepted by
+the parser, and point at the wrong tree.
 
 Placeholders are expected and skipped: `<config>`, `<name>`, `<N>`, `<u/m>` and friends.
 """
@@ -26,6 +28,10 @@ DOC_DIRS = ["docs", "notes"]
 DOC_FILES = ["README.md", "INSTALL.md", "AGENTS_REF.md"]
 
 PLACEHOLDER = re.compile(r"^<.*>$|^\$\{.*\}$|^N$|^X$")
+
+# Commands whose --domain is the GENERATION domain and must be sim or real. The others
+# (reconstruct, scene-up, new-variant) take a reconstruction config name there instead.
+GENERATION_SIDE = {"generate", "bridge", "object-poses", "demos", "show"}
 
 
 def parser_map():
@@ -73,7 +79,16 @@ def invocations(path):
         cmd, flags = toks[0], [t for t in toks[1:] if t.startswith("--")]
         if PLACEHOLDER.match(cmd) or cmd.startswith("-"):
             continue
-        out.append((i, cmd, flags))
+        # Keep flag VALUES as well, so a real flag with an impossible value is catchable.
+        vals = {}
+        for j, t in enumerate(toks[1:], start=1):
+            if t.startswith("--"):
+                if "=" in t:
+                    k, v = t.split("=", 1)
+                    vals[k] = v
+                elif j + 1 < len(toks) and not toks[j + 1].startswith("-"):
+                    vals[t] = toks[j + 1]
+        out.append((i, cmd, flags, vals))
     return out
 
 
@@ -83,7 +98,7 @@ def main():
     seen = 0
     for path in doc_paths():
         rel = os.path.relpath(path, HERE)
-        for lineno, cmd, flags in invocations(path):
+        for lineno, cmd, flags, vals in invocations(path):
             seen += 1
             if cmd not in pm:
                 problems.append((rel, lineno, f"no such command: {cmd!r}",
@@ -95,6 +110,16 @@ def main():
                     problems.append((rel, lineno,
                                      f"`momasplat {cmd}` has no flag {base}",
                                      "it accepts: " + " ".join(sorted(pm[cmd]))))
+            # A real flag with an impossible value. This is the half the flag check misses:
+            # notes/reproduce.md and the quickstart both told a reader to pass their own
+            # reconstruction config as `--domain`, which these commands reject outright --
+            # `--domain` is sim or real and the reader's own tree is the `--variant`.
+            d = vals.get("--domain")
+            if cmd in GENERATION_SIDE and d and not PLACEHOLDER.match(d) \
+                    and d not in ("sim", "real"):
+                problems.append((rel, lineno,
+                                 f"`momasplat {cmd} --domain {d}` -- domain is 'sim' or 'real'",
+                                 "a reconstruction config or your own tree goes in --variant"))
     if not problems:
         print(f"every documented momasplat command is real "
               f"({seen} invocations across {len(doc_paths())} files, "
