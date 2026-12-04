@@ -1039,6 +1039,25 @@ def main() -> int:
 
     print("\n== splatting and scene reconstruction ==")
     run(PIP + ["gsplat", "nerfbaselines"])
+    # ★ object-gsplat's OWN DEPENDENCIES, AND THEY ARE ON THE GENERATION PATH -- NOT just the
+    #   training path, which is why leaving them out looked harmless. Found 2026-12-04, the
+    #   third dependency defect in three days, by generating from a clone:
+    #       compute_centroids.py -> processing_utils/object_render_utils.py:50 builds a path at
+    #       runtime and importlib-execs object-gsplat/examples/simple_trainer.py to rebuild the
+    #       splat Runner. That file imports tyro, viser, torchmetrics (and nerfview, sklearn via
+    #       its siblings) at module level, so EVERY generation run executes those imports.
+    #   The clone-built env died with ModuleNotFoundError: No module named 'tyro' after the
+    #   sampler had already started. third_party/object-gsplat/examples/requirements.txt lists
+    #   them; nothing read it, exactly like env/requirements-freeze.txt and natsort.
+    #   ★ NOT installed from that file directly, deliberately: its first line is
+    #     git+.../rmbrualla/pycolmap, which is the PURE-PYTHON pycolmap. Installing it would
+    #     overwrite the OFFICIAL pycolmap bindings that the Sim(3) bridge and the object frame
+    #     filter need -- the two-packages-one-import-name trap this release already works
+    #     around by vendoring the pure-python one as `pycolmap_scene`.
+    #   ★ AND ONLY WHAT IS ACTUALLY IMPORTED. That requirements file also lists `tensorly` and
+    #     `splines`; both are ABSENT from this environment and nothing in object-gsplat imports
+    #     either at module level, so they are not installed. Measured, not copied.
+    run(PIP + ["tyro>=0.8.8", "viser", "nerfview", "scikit-learn", "torchmetrics[image]"])
     # --no-deps: these two are used from our patched checkouts, and their own pins would move torch.
     # Its CUDA submodules need our added #include <cstdint> / <float.h>; without them the
     # rasteriser does not compile against a current toolchain. Those are in the pinned commit.
