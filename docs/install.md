@@ -4,7 +4,17 @@
 
 - **Conda / Miniconda**
 - **One CUDA GPU.** An IK lane holds about 19 GB, so a 48 GB card fits two.
-- **~60 GB** of disk for the environment and checkpoints, far more for captures.
+- **Disk.** Measured on a clean run of the steps below:
+
+    | | |
+    |---|---|
+    | the environment, with Isaac | **21 GB** |
+    | the environment, without Isaac (reconstruction only) | **7.6 GB** |
+    | model weights (SAM-2 + GroundingDINO 2.5 GB, VGGT tracker 4.7 GB) | **7.5 GB** |
+    | BEHAVIOR-1K's `--dataset` (the Tiago assets) | theirs, not measured here |
+
+    Captures and run outputs are far larger than any of it — a scene splat's checkpoints alone
+    run to a few GB per tree.
 - Isaac Sim's own prerequisites, which are in the
   [BEHAVIOR-1K](https://github.com/StanfordVL/BEHAVIOR-1K) documentation.
 

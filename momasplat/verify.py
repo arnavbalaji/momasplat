@@ -22,6 +22,12 @@ import os
 
 import numpy as np
 
+# The signed vertical offset that calls a pose "gripper above the object". Calibrated on
+# poses that were looked at: good ones measure +4 to +6 px and broken ones -20 to -33.
+# MOMASPLAT_VERT_CUT loosens it, which is how the all-clear branch below gets exercised --
+# no run on this machine is clean enough to reach it otherwise.
+_VERT_CUT = float(os.environ.get("MOMASPLAT_VERT_CUT", "-12.0"))
+
 def _object_mask_from_layer(frames_pose_dir, frame_idx):
     """The OBJECT LAYER the compositor itself rendered -- `<frame>_object.png`, RGBA.
 
@@ -237,6 +243,7 @@ def run(run_dir: str) -> int:
           f"{'vert px':>9} {'robot cov':>10}   verdict")
     bad = 0
     degen = 0
+    usable = 0
     high = 0
     for yaw, gap, npx, lab, cov, dy in sorted(results, key=lambda r: abs(r[0])):
         rad = float(np.sqrt(npx / np.pi))
@@ -252,7 +259,7 @@ def run(run_dir: str) -> int:
         elif rel is not None and rel > 1.4:
             v = "CANNOT JUDGE -- the arm fills the frame; look at it"
             degen += 1
-        elif dy < -12.0:
+        elif dy < _VERT_CUT:
             # The gripper is ABOVE the object. Calibrated on looked-at poses: good +4 to +6,
             # broken -20 to -33. The unsigned gap ranks these BACKWARDS, so this catches what
             # it cannot.
@@ -260,6 +267,7 @@ def run(run_dir: str) -> int:
             high += 1
         elif frac <= 1.0:
             v = "coherent" if frac <= 0.5 else "marginal -- look at it"
+            usable += 1
         else:
             v = "DECOUPLED -- the gripper is off the object"
             bad += 1
@@ -289,6 +297,22 @@ def run(run_dir: str) -> int:
         print(f"\n[momasplat] {bad} pose(s) look decoupled. This is invisible at the origin and "
               "invisible in\n            robot-coverage numbers -- see docs/troubleshooting.md "
               '"Two defects that are\n            invisible at the origin pose".')
+    # The closing line used to read "every novel pose tracks the origin" whenever `bad` was
+    # zero, ignoring the gripper-above and cannot-judge counters -- so a run this very check
+    # had just flagged got an all-clear on its last line, which is the line a reader keeps.
+    # Count what is usable instead of what is not.
+    flagged = bad + high + degen
+    novel = sum(1 for yaw, *_ in results if abs(yaw) > 1e-6)
+    if flagged:
+        print(f"\n[momasplat] {usable} of {novel} novel pose(s) look usable; {flagged} need "
+              "looking at before you send anything.")
+        print("[momasplat] Send only the poses that pass, and say which were rejected and why. "
+              "The yield here\n            is normally about one usable novel viewpoint in "
+              "three, so this is not a failure.")
+    elif novel:
+        print(f"\n[momasplat] all {novel} novel pose(s) track the origin. Still LOOK at one "
+              "video.")
     else:
-        print("\n[momasplat] every novel pose tracks the origin. Still LOOK at one video.")
+        print("\n[momasplat] only the origin pose is present, so there is nothing to compare. "
+              "Run `generate` with --samples > 1 for novel viewpoints.")
     return 0
