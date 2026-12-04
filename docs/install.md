@@ -102,7 +102,7 @@ python install.py
 That installs splatting, COLMAP, segmentation and object reconstruction into the environment
 that owns the interpreter you ran it with, applies our changes to the upstream repositories we
 cannot fork, downloads the SAM-2 and GroundingDINO weights (~2.5 GB — `--no-checkpoints` skips
-them), and verifies each step. It is ordered so a failure stops before the next one can confuse
+them and lists them as deferred rather than failing the install), and verifies each step. It is ordered so a failure stops before the next one can confuse
 it.
 
 Every `pip install` is constrained to `torch==2.6.0+cu124`: `transformers`, `timm` and `kornia`
@@ -120,8 +120,23 @@ an extension compiled against a different torch keeps importing until it is rebu
 
 They need a CUDA **toolkit**, not just a driver: `nvcc`. BEHAVIOR-1K's `--cuda-version` only
 chooses the torch wheel, so if there is no system CUDA `install.py` installs
-`cuda-nvcc=12.4` + `cuda-cudart-dev=12.4` + `cuda-cccl=12.4` into the environment and exports
-`CUDA_HOME` for the builds. Set `CUDA_HOME` yourself to use a toolkit you already have.
+`cuda-nvcc=12.4` + `cuda-cudart-dev=12.4` + `cuda-cudart=12.4` + `cuda-cccl=12.4` into the
+environment and exports `CUDA_HOME` for the builds. Set `CUDA_HOME` yourself to use a toolkit
+you already have.
+
+!!! warning "Pin `cuda-cudart` as well as `cuda-cudart-dev`, or nothing links"
+    All four of those pins matter, and `cuda-cudart` is the one that is easy to leave off.
+    `cuda-cudart-dev=12.4` ships `lib/libcudart.so` as a symlink to `libcudart.so.12.4.127`,
+    while an unpinned `cuda-cudart` floats to whatever `cuda-version` pulls — 12.9.79 when this
+    was measured. The development symlink then points at a file nothing provides, and every
+    CUDA extension fails at the **link** step:
+
+    ```
+    ld: cannot find -lcudart: No such file or directory
+    ```
+
+    It reads like a missing toolkit, and `find` shows three `libcudart` files sitting right
+    there. If you install the toolkit by hand, pin all four to the same minor.
 
 !!! note "Installing where there is no GPU"
     Building works on a machine with no visible device, but torch then cannot detect which
@@ -141,9 +156,17 @@ momasplat check                # or: python install.py --check
 ```
 
 It reports every component the pipeline imports and, for anything missing, what that component
-is needed for. The last check imports the pipeline's own entry points, which is the one that
-catches a repo that is present but not where a stage looks for it. A clean run prints
-*"Everything the pipeline imports is present."*
+is needed for. Two of the checks are worth knowing about, because a missing package is not the
+only way this goes wrong:
+
+- **`pipeline imports`** imports the pipeline's own entry points, which catches a repo that is
+  present but not where a stage looks for it.
+- **`object splat loader`** imports `object-gsplat`'s `simple_trainer.py` the way the pipeline
+  does — through `importlib`, on a path built at runtime. Generation rebuilds the splat from
+  that file, so it executes those imports on every run, and nothing else here reaches it.
+  A gap shows up minutes into a run, after the sampler, rather than at install time.
+
+A clean run prints *"Everything the pipeline imports is present."*
 
 `momasplat check` answers "can I run the pipeline", so it counts a missing GPU and a missing
 Isaac. The install itself does not: it ends by listing the same components, but **only what

@@ -22,6 +22,40 @@ BEHAVIOR-1K's setup script calls a bare `pip`, so without one in the environment
 another environment's and installs there with no error. `install.py --check` reports this as
 its first line.
 
+**A CUDA extension fails with `ld: cannot find -lcudart`.**
+The link step, not the compile step, and the toolkit is not actually missing — `find` will show
+you several `libcudart` files. `cuda-cudart-dev` ships `lib/libcudart.so` as a symlink to one
+exact patch version; if `cuda-cudart` itself is a different minor, that symlink dangles and
+nothing links. Pin them together:
+
+```bash
+conda install -p "$CONDA_PREFIX" -c nvidia -y \
+    cuda-nvcc=12.4 cuda-cudart-dev=12.4 cuda-cudart=12.4 cuda-cccl=12.4
+python install.py --rebuild
+```
+
+Current `install.py` pins all four, so this only appears with a hand-built toolkit or an older
+checkout. Confirm the symlink resolves before rebuilding:
+
+```bash
+readlink -e "$CONDA_PREFIX/lib/libcudart.so"   # prints nothing if it is dangling
+```
+
+**A run dies on `ModuleNotFoundError` for `tyro`, `splines`, `natsort` or `h5py` — minutes in, after the sampler.**
+Those are direct imports that an older `install.py` did not install, because the environment
+this was developed in had acquired them transitively. `splines` is the instructive one: nothing
+in this repository imports it, `nerfview` does, and nerfview's own packaging does not declare
+it — so pip reports success and the gap only appears at runtime.
+
+```bash
+momasplat check                                  # `object splat loader` catches this class now
+python tools/check_missing_deps.py               # walks every import the pipeline runs
+```
+
+`check_missing_deps.py` follows imports transitively from each entry point and then **executes**
+the one that is loaded dynamically, which is the only test that bad third-party metadata cannot
+fool. If it names something, add it to the core dependency line in `tools/_install_impl.py`.
+
 **A pip step fails with `OSError: CUDA_HOME environment variable is not set`.**
 Four of them are CUDA extensions and need a toolkit, not just a driver. `install.py` installs
 one if there is none, so this means it was skipped or `CUDA_HOME` points somewhere without a
