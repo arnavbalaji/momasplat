@@ -68,9 +68,36 @@ measurements below.
 > FIGURE IS ABOUT POOLING, NOT ABOUT CROPPING.** Quoting it as a blanket justification
 > overstates the case and closes a door a reader is entitled to walk through.
 
+> ★ **AND THEN MEASURED ON SIM, 2026-12-04, WHICH SETTLES IT THE OTHER WAY.** The real arm
+> above made `center_crop: false` look nearly free, so the obvious next step was to close the
+> deviation. It cannot be closed. One variable changed against `configs/recon_scratch_sim_v2`
+> (`suffix: nocrop`, `iou_threshold` 0.5 in both), both arms scored with the same code on the
+> same day:
+>
+> | sim, demo_8 | submitted | BA-registered | points3D | long axis off vertical | gauge IoU |
+> |---|---|---|---|---|---|
+> | `center_crop: true` (shipped) | 259 | **256** | **182 938** | 13.6° | **0.838** |
+> | `center_crop: false` | 258 | 188 | 39 663 | **60.8°** | **0.324** |
+>
+> The placement collapses, and it is a *rotation* failure: 60.8° off vertical cannot be slid
+> away at any position, and rotation is inherited from the 6.3 fit, which came back **4 of 8
+> inliers**. The bundle adjustment registers 73% of what it submits instead of 99% and keeps a
+> fifth of the points.
+>
+> ★ **`scene_up` is NOT the confound, which is what makes this clean**: `object-poses` reports
+> it **0.2° from the direction the recorded bottle stands** in *both* arms. The scene, the
+> vertical, the scale, the masks and the frame list are identical. The only thing that differs
+> is the object reconstruction.
+
+⇒ **So the deviation stays, and it is load-bearing.** Removing it costs ~0.035 render IoU on
+real and **0.51 gauge IoU on sim** — the difference between a usable placement and an unusable
+one. Cropping is what makes the masked object large enough in VGGT's ~518 px input for the
+bundle adjustment to register the frames it is given.
+
 Cite the measurement that matches *your* staging. The paper-faithful configuration is
-`center_crop: false`, `iou_threshold: 0.8`, `use_ba: true` — and note that the `iou_threshold`
-half of that is the one that genuinely fails here (placement 0.005; see above).
+`center_crop: false`, `iou_threshold: 0.8`, `use_ba: true` — and **both** of the first two
+halves are now measured to fail here: `iou_threshold: 0.8` breaks the placement outright
+(0.005) and `center_crop: false` breaks it on sim (0.324 against 0.838).
 
 **14 registered frames per demo is normal.** The project's own reference working run registered
 14 of 24 submitted frames for *one* demo. §6.3's Umeyama fit needs only ≥3 cameras. Do not pool
