@@ -811,7 +811,16 @@ def _check_install(args):
                            + (["--il"] if args.il else []))
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
+    """Build the full argument parser.
+
+    Separate from main() so it can be introspected without running anything:
+    tools/check_docs_commands.py walks it to check that every command and flag the
+    documentation shows is real.
+
+    Returns:
+        The parser, with one subparser per command.
+    """
     p = argparse.ArgumentParser(prog="momasplat")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -924,6 +933,12 @@ def main(argv=None):
     w.add_argument("--domain", required=True, metavar="{sim,real}")
     w.add_argument("--variant", help="extra config layer, as for `generate`")
     w.set_defaults(fn=_show)
+
+    return p
+
+
+def main(argv=None):
+    p = build_parser()
 
     if not (argv if argv is not None else sys.argv[1:]):
         p.print_help()

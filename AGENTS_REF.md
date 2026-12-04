@@ -1352,11 +1352,27 @@ does not get.
   stage runs -- and the clone is missing a file. Run the stage from a fresh clone, or at minimum
   check where each package resolves from.
 
-### THE THREE CHECKS TO RUN BEFORE A RELEASE PUSH, AND WHAT EACH ONE CANNOT SEE
+### THE FIVE CHECKS TO RUN BEFORE A RELEASE PUSH, AND WHAT EACH ONE CANNOT SEE
 
     python tools/check_untracked_imports.py    a tracked file imports an UNTRACKED sibling
     python tools/check_hardcoded_paths.py      /data-local/<user>/... in shipped code
     python tools/check_release_committed.py    would a CLONE get what works here?
+    python tools/check_missing_deps.py         a module the pipeline imports and nothing installs
+    python tools/check_docs_commands.py        a command the docs show and the CLI rejects
+
+★ **THE LAST TWO WERE ADDED 2026-12-04 AND EACH FOUND SOMETHING THE OTHER THREE COULD NOT.**
+  `check_missing_deps` exists because three dependencies shipped missing in three days (h5py,
+  natsort, tyro) -- every one a direct module-level import the development environment had
+  acquired transitively years ago, so invisible here and fatal in a clone-built env. It walks
+  imports transitively from each entry point AND executes the one that is loaded dynamically,
+  which is the only test bad third-party metadata cannot fool: `splines` is imported by
+  `nerfview`, whose own packaging does not declare it, so pip reports success and the gap
+  appears minutes into a generation run.
+  `check_docs_commands` walks every `momasplat ...` line in the docs against the real parser.
+  It needs `momasplat.cli.build_parser()`, which is why that is a function rather than inline
+  in `main()`.
+⇒ **BOTH ARE CALIBRATED BOTH WAYS, by hiding a package and by appending a fake command to a
+  doc.** A checker that has only ever passed is indistinguishable from a broken one.
 
 ★ **THEY ARE NOT REDUNDANT, AND 2026-12-03 PROVED IT THE EXPENSIVE WAY.** Generation failed
   from a clone on a hardcoded `/data-local/arnavb21/pipeline-momasplat`. `check_hardcoded_paths`
