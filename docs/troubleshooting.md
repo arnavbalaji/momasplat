@@ -186,6 +186,29 @@ conda install -c conda-forge "libsystemd0=257.13"      # starts, but prints a GL
 
 ## Running
 
+**A run produced only the origin pose, and exited 0.**
+The sampler drew candidates and accepted none of them. That still renders the origin and writes
+one `.h5`, so it looks like a thin success rather than a failure.
+
+```bash
+momasplat status --run <run_name>      # "0 of 80 draws accepted", and why
+```
+
+The usual cause is two settings that contradict each other. The base yaw is drawn from
+`U(−base_yaw_perturb_deg, +base_yaw_perturb_deg)` and then refused beyond `yaw_clip_deg`, so a
+perturbation wider than the clip throws that fraction of every run away before anything else is
+checked — `base.yaml` ships 20°, and against a clip of 8° that is 60% of draws. `generate` warns
+when it sees the two disagree. Set them to the same value.
+
+If the histogram blames `proj_uv` instead, the object projected outside
+`proj_reject_u_range` / `proj_reject_v_range`. If it blames `h1_prac`, the head could not be
+aimed at the object within its joint limits.
+
+!!! warning "Widening the envelope is not free"
+    A wider envelope does not lower quality, it silently yields less: candidate poses become
+    unreachable and are dropped after their IK has already run. Expect roughly one usable novel
+    viewpoint in three even when everything is right.
+
 **COLMAP takes the whole machine.**
 It will use every core — measured here at 57 of 64. The scene stage caps it at 16 threads; change
 it with `COLMAP_NUM_THREADS`. Wall-clock only, never the reconstruction.
