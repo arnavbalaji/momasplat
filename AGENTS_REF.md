@@ -1385,6 +1385,51 @@ does not get.
   stage runs -- and the clone is missing a file. Run the stage from a fresh clone, or at minimum
   check where each package resolves from.
 
+### THE SIM TREE'S BRIDGE PUT THE OBJECT OUT OF ARM REACH, AND NOTHING SAID SO -- 2026-12-05
+
+A sim generation from a clone drew 80 candidate poses and accepted **none**, rendered the
+origin, wrote one h5 and exited 0. Chasing it found three separate blind spots and one real
+defect.
+
+**The defect.** `configs/sim_scratch_v2.yaml` pointed at a bridge that `momasplat bridge`
+does not reproduce. Rebuilding it with the documented arguments changed the rotation by
+max|diff| 1.12 and the translation by 15.9 units, and moved the object:
+
+        object in odometry metres        distance from the base anchor
+    OLD   [ 1.217, -0.267, 0.972]            1.237 m   OUT OF REACH
+    NEW   [ 1.374,  0.435, 0.644]            0.801 m   within reach
+    truth ~[1.243,  0.547, 0.846]           ~0.63 m
+
+The 2D projection is **identical** in both (uv 949.7, 558.7, four pixels from the recorded
+mask centroid), because that path does not go through the bridge. So every image-space check
+passed while the object sat 0.8 m from where the robot could reach it, and candidate base
+poses -- which are chosen to FACE the object -- failed the yaw clip and the projection gate
+together.
+
+    momasplat bridge --domain sim --variant sim_scratch_v2 --demo demo_8 \
+        --offset 624 --scale 9.6122
+
+**Blind spot 1: the sampler writes its record only on success.** `base_delta_ik_perturbed.json`
+is written when a pose is accepted, so a run that rejected everything looked like one that
+never ran -- `status` said "sampler not reached". It now parses the `[REJ-STATS]` histogram
+out of the subprocess log either way.
+
+**Blind spot 2: the reach check measured from the wrong point.** It computed the object's
+distance from the ORIGIN of the odometry frame, which is right on real (anchor x -0.001,
+y 0.006) and wrong on sim (anchor 0.689, 0.851 at -33 deg). On sim it was measuring from an
+arbitrary point and could not see an object out of reach.
+
+**Blind spot 3: `bridge`'s own check is object-to-HAND.** Both bridges pass it -- the old one
+reads 0.226 m from the FK end effector. Distance from the hand and distance from the BASE are
+different quantities, and only the second is what the sampler needs. `bridge` now prints both.
+
+★ **AND A SECOND, REAL, NON-BINDING DEFECT FOUND ON THE WAY.** `base.yaml` draws the base yaw
+  from U(-20, +20) deg while `sim_scratch_v2.yaml` gates at 8, so ~60% of draws are refused
+  before anything else is checked -- the measured yaw_clip=52 of 80. Matching them cut that to
+  15 and the run STILL accepted nothing, which is what proved the yaw mismatch was not the
+  cause. Both are now reported: `generate` warns when the two disagree, and `new-variant`
+  writes them matched.
+
 ### A WALKTHROUGH THAT DROPS `--variant` POINTS THE READER AT OUR DATA
 
 Three reader-facing pages did this -- the quickstart, `notes/reproduce.md` and
