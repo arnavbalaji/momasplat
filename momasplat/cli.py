@@ -236,7 +236,26 @@ def _gen(args):
     cmd = [cfg["conda_bin"], "run", "--no-capture-output", "-n", cfg["gsplat_env"],
            "python", PIPELINE, "--config", path]
     print("[momasplat] $ " + " ".join(cmd))
-    return subprocess.call(cmd, env=env)
+    rc = subprocess.call(cmd, env=env)
+
+    # Say what came out. A run that accepts no novel pose still renders the origin, writes one
+    # h5 and exits 0, so without this the only difference between "4 poses" and "the origin and
+    # nothing else" is a line in a subprocess log.
+    _h5 = sorted(glob.glob(os.path.join(cfg["out_dir"], "h5_saved", "*.h5")))
+    _novel = [h for h in _h5 if "0_0_0_0" not in os.path.basename(h)]
+    print(f"\n[momasplat] {len(_h5)} demo(s) written to {os.path.join(cfg['out_dir'], 'h5_saved')}"
+          f"  ({len(_novel)} novel viewpoint(s) + {len(_h5) - len(_novel)} origin)")
+    if rc == 0 and not _novel:
+        print("[momasplat] !! NO NOVEL VIEWPOINT WAS PRODUCED -- this run is the origin pose "
+              "only, which is")
+        print("[momasplat]    the one thing generation exists to go beyond. The sampler "
+              "rejected every draw.")
+        print(f"[momasplat]    momasplat status --run {os.path.basename(cfg['out_dir'])}"
+              "   prints the rejection histogram and what to change.")
+    elif rc == 0 and _novel:
+        print(f"[momasplat] next:  momasplat verify --run "
+              f"{os.path.basename(cfg['out_dir'])}   then LOOK at one video.")
+    return rc
 
 
 def _cam_offset_from_fk(cfg):
@@ -571,7 +590,10 @@ def _demos(args):
     if len(rows) > 25:
         print(f"    ... and {len(rows)-25} more")
     _vf = f" --variant {_v}" if _v else ""
-    print(f"\n  run one:  python scripts/generate.py --domain {args.domain}{_vf} "
+    # The documented form. scripts/generate.py dispatches into this same CLI, so both work,
+    # but every page uses the `momasplat ...` spelling and suggesting the other one here
+    # invited the reader to drop --variant with it.
+    print(f"\n  run one:  momasplat generate --domain {args.domain}{_vf} "
           f"--demo {rows[0][2]}\n")
     return 0
 
