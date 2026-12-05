@@ -642,9 +642,41 @@ def _bridge_cmd(args):
     if g not in set(int(x) for x in fi):
         raise SystemExit(f"momasplat: frame {g} is not in {cfg['scene_poses']}")
     k = int(np.where(fi == g)[0][0])
-    local = g - args.offset
 
     h5p = os.path.join(cfg["h5_demo_dir"], f"{args.demo}.h5")
+    # ★ DERIVE THE OFFSET RATHER THAN ASKING FOR IT. A wrong --offset is SILENT: it anchors on
+    #   the wrong frame of the demo and the bridge comes out wrong with no error. The mapping
+    #   was settled by image matching -- comparing shared_frames_merged/<global> against
+    #   il_frames_padded/<demo>/rgb/<local> -- and for a manipulation demo it is
+    #       block_start = global_start_end_frames[demo][2] - man_start_index
+    #   which is what `scene-up` already uses. Three other derivations were tried and measured
+    #   wrong, so this is the measured one and not a guess. --offset still overrides.
+    _derived = None
+    if args.offset is None:
+        try:
+            _g2l = json.load(open(os.path.join(os.path.dirname(cfg["scene_poses"]),
+                                               "global_start_end_frames.json")))
+        except Exception:
+            _g2l = {}
+        _rng = _g2l.get(args.demo)
+        if _rng and len(_rng) >= 3:
+            with h5py.File(h5p, "r") as _f:
+                _ms = int(_f.attrs.get("man_start_index", 0))
+            _derived = int(_rng[2]) - _ms
+            args.offset = _derived
+            print(f"[momasplat] --offset derived as {_derived} "
+                  f"(= global_start_end_frames[{args.demo}][2] {int(_rng[2])} - "
+                  f"man_start_index {_ms}); pass --offset to override")
+        else:
+            raise SystemExit(
+                "momasplat bridge: --offset is required and could not be derived.\n"
+                f"  {args.demo} is not in global_start_end_frames.json beside "
+                f"{cfg['scene_poses']},\n"
+                "  so the global->local frame mapping is unknown. A WRONG OFFSET IS SILENT, so\n"
+                "  measure it rather than guessing: compare shared_frames_merged/<global>.png\n"
+                "  against il_frames_padded/<demo>/rgb/<local>.png and read it off.")
+    local = g - args.offset
+
     with h5py.File(h5p, "r") as f:
         n = f["obs"]["base"].shape[0]
         if not (0 <= local < n):
@@ -1004,8 +1036,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="derive the odometry->scene Sim(3) for one demo (see bridge.py)")
     b.add_argument("--domain", required=True, metavar="{sim,real}")
     b.add_argument("--demo", required=True)
-    b.add_argument("--offset", type=int, required=True,
-                   help="LOCAL = GLOBAL - offset for this demo; see momasplat/bridge.py")
+    b.add_argument("--offset", type=int,
+                   help="LOCAL = GLOBAL - offset for this demo. Derived from "
+                        "global_start_end_frames.json when omitted; a wrong value is silent")
     b.add_argument("--frame", type=int,
                    help="global frame to anchor on (default: the last registered one)")
     b.add_argument("--scale", type=float,
