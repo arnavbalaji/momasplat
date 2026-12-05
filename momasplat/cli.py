@@ -775,14 +775,30 @@ def _bridge_cmd(args):
                     _e = (_bridge._T_odom_base(np.asarray(_ob["base"][_L]))
                           @ t_base_left_eef(np.asarray(_ob["left_arm_joints"][_L]),
                                             float(np.asarray(_ob["torso"][_L]))))[:3, 3]
-                    ds.append((_bridge.verify(s3, _c, _e), _g))
+                    # Also the distance from the BASE, which is what the sampler needs: every
+                    # candidate base pose is chosen to face the object and the arm has to
+                    # reach it. A bridge can put the object near the hand and still out of
+                    # reach of the base if its rotation is off.
+                    _pb = _bridge.to_sim(s3, _c)[:2] - np.asarray(_ob["base"][_L])[:2]
+                    ds.append((_bridge.verify(s3, _c, _e), _g, float(np.linalg.norm(_pb))))
             if ds:
-                d, gmin = min(ds)
+                d, gmin, dbase = min(ds)
                 print(f"[momasplat] CHECK: the object comes within {d:.3f} m of the arm's eef "
                       f"(closest at frame {gmin}; the gripper HOLDS it, so this should be small)")
-                print(f"[momasplat]        over the task: {min(x for x,_ in ds):.3f} - "
-                      f"{max(x for x,_ in ds):.3f} m")
+                print(f"[momasplat]        over the task: {min(x for x,_,_ in ds):.3f} - "
+                      f"{max(x for x,_,_ in ds):.3f} m")
                 print(f"[momasplat]        {'plausible' if d < 0.35 else 'TOO FAR -- the bridge, the object placement, or both are wrong'}")
+                # And how far it is from the BASE, which is the quantity the sampler needs:
+                # every candidate base pose is chosen to face the object and the arm has to
+                # reach it. A bridge can place the object near the hand's FK position and still
+                # put it out of reach of the base if the rotation is off.
+                if dbase < 1.1:
+                    _v = "within arm reach"
+                else:
+                    _v = ("OUT OF REACH -- the sampler will reject every candidate pose, "
+                          "because they are chosen to FACE the object")
+                print(f"[momasplat]        and {dbase:.3f} m from the base at that frame "
+                      f"({_v})")
         else:
             eef = (_bridge._T_odom_base(base) @ t_base_left_eef(qarm, torso))[:3, 3]
             d = _bridge.verify(s3, cen, eef)

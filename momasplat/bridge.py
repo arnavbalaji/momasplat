@@ -115,7 +115,19 @@ def verify(sim3: dict, centroid_world, eef_world) -> float:
     It uses arm_fk's EEF, not `obs/left` -- measured, those differ by 0.216 m, which is
     TOOL_TO_EEF_TRANSLATION exactly, because `obs/left` is the TOOL frame.
     """
+    return float(np.linalg.norm(to_sim(sim3, centroid_world) - np.asarray(eef_world)))
+
+
+def to_sim(sim3: dict, centroid_world):
+    """Back-project a scene-frame point into the robot's odometry frame.
+
+    Args:
+        sim3: The odometry-to-scene transform.
+        centroid_world: A point in the scene (COLMAP) frame.
+
+    Returns:
+        The same point in odometry metres.
+    """
     R = np.asarray(sim3["R_SIM_TO_COLMAP"]); T = np.asarray(sim3["T_SIM_TO_COLMAP"])
     s = float(sim3["delta_scale"])
-    p_sim = R.T @ (np.asarray(centroid_world) - T) / s
-    return float(np.linalg.norm(p_sim - np.asarray(eef_world)))
+    return R.T @ (np.asarray(centroid_world) - T) / s
