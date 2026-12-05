@@ -1385,6 +1385,17 @@ does not get.
   stage runs -- and the clone is missing a file. Run the stage from a fresh clone, or at minimum
   check where each package resolves from.
 
+### `frames/<demo>/<pose>/` HOLDS FOUR FILE TYPES AND ONLY ONE IS THE COMPOSITE
+
+    000170.jpg            the COMPOSITE -- scene + object + robot. This is the output.
+    000170_scene.jpg      the scene splat alone
+    000170_object.png     the object layer alone, RGBA (what `verify` reads)
+    000170_depth_viz.jpg  a turbo-colormapped depth map
+
+A glob of `*.jpg` picks up the scene layer and the depth visualisation as well, and a montage
+built that way silently shows you a depth map where you expected a frame -- which happened
+while checking the sim run on 2026-12-05. Match `^\d+\.jpg$` for the composite.
+
 ### THE SIM TREE'S BRIDGE PUT THE OBJECT OUT OF ARM REACH, AND NOTHING SAID SO -- 2026-12-05
 
 A sim generation from a clone drew 80 candidate poses and accepted **none**, rendered the
