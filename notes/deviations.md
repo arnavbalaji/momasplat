@@ -70,7 +70,7 @@ measurements below.
 
 > ★ **AND THEN MEASURED ON SIM, 2026-12-04, WHICH SETTLES IT THE OTHER WAY.** The real arm
 > above made `center_crop: false` look nearly free, so the obvious next step was to close the
-> deviation. It cannot be closed. One variable changed against `configs/recon_scratch_sim_v2`
+> deviation. It cannot be closed. One variable changed against `configs/recon_scratch_sim_v2.yaml`
 > (`suffix: nocrop`, `iou_threshold` 0.5 in both), both arms scored with the same code on the
 > same day:
 >

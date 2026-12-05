@@ -99,7 +99,7 @@ SateeshKumar21/sam2-momasplat            private
 
 ## After that
 
-`docs/GIT_SETUP.md` step 2 onwards: replace the `third_party/` symlinks with submodules pinned at
+`notes/git-setup.md` step 2 onwards: replace the `third_party/` symlinks with submodules pinned at
 the commits above, drop the `vggt-object-reconstruction` line, and the patches become a fallback
 rather than a required step. Roughly an hour, and it is mechanical.
 

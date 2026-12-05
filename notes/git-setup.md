@@ -196,7 +196,7 @@ git add third_party/<repo> && git commit -m "pin <repo> at <commit>"
 cd third_party/<repo>
 git checkout -b momasplat-release
 git apply ../../patches/<repo>.patch
-git commit -am "MoMaSplat: see docs/MODIFICATIONS.md"
+git commit -am "MoMaSplat: see notes/modifications.md"
 git remote add fork git@github.com:<org>/<repo>.git
 git push fork momasplat-release
 cd ../.. && git add third_party/<repo>    # records the new commit

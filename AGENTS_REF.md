@@ -1352,13 +1352,14 @@ does not get.
   stage runs -- and the clone is missing a file. Run the stage from a fresh clone, or at minimum
   check where each package resolves from.
 
-### THE FIVE CHECKS TO RUN BEFORE A RELEASE PUSH, AND WHAT EACH ONE CANNOT SEE
+### THE SIX CHECKS TO RUN BEFORE A RELEASE PUSH, AND WHAT EACH ONE CANNOT SEE
 
     python tools/check_untracked_imports.py    a tracked file imports an UNTRACKED sibling
     python tools/check_hardcoded_paths.py      /data-local/<user>/... in shipped code
     python tools/check_release_committed.py    would a CLONE get what works here?
     python tools/check_missing_deps.py         a module the pipeline imports and nothing installs
     python tools/check_docs_commands.py        a command the docs show and the CLI rejects
+    python tools/check_docs_paths.py           a repository path the docs name and we do not have
 
 ★ **THE LAST TWO WERE ADDED 2026-12-04 AND EACH FOUND SOMETHING THE OTHER THREE COULD NOT.**
   `check_missing_deps` exists because three dependencies shipped missing in three days (h5py,
@@ -1375,8 +1376,17 @@ does not get.
   told a reader to pass their own reconstruction config as `--domain`, which the generation
   commands reject -- `--domain` is `sim` or `real` and the reader's own tree is the
   `--variant`. A name-only check passes that line.
-⇒ **BOTH ARE CALIBRATED BOTH WAYS, by hiding a package and by appending a fake command to a
-  doc.** A checker that has only ever passed is indistinguishable from a broken one.
+⇒ **ALL THREE ARE CALIBRATED BOTH WAYS, by hiding a package and by appending a fake command
+  and a fake path to a doc.** A checker that has only ever passed is indistinguishable from a
+  broken one.
+★ **`check_docs_paths` ONLY LOOKS AT DIRECTORIES WHERE A PATH CAN ONLY MEAN OURS**, and that
+  narrowing was forced by its own first run: including `bin/`, `scripts/` and `third_party/`
+  gave SEVEN false positives against TWO real findings -- `bin/nvcc` is inside CUDA_HOME,
+  `scripts/train.py` is the training repo's own file named in a table about that repo, and
+  `third_party/vggt-object-reconstruction` sits in a commented-out line that says DROPPED.
+  It also skips commented-out commands and glob stems. The two real findings were
+  `docs/MODIFICATIONS.md` and `docs/GIT_SETUP.md`, both renamed into `notes/` long ago and
+  still named by their old paths in two other notes.
 
 ★ **THEY ARE NOT REDUNDANT, AND 2026-12-03 PROVED IT THE EXPENSIVE WAY.** Generation failed
   from a clone on a hardcoded `/data-local/arnavb21/pipeline-momasplat`. `check_hardcoded_paths`
