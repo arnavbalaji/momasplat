@@ -56,17 +56,37 @@ def summarise(run: str) -> dict:
     if os.path.isfile(cj):
         try:
             cen = json.load(open(cj))
+            # ★ MEASURE FROM THE BASE, NOT FROM THE FRAME ORIGIN. This used to assume the base
+            #   sits at the origin of its own odometry frame, which holds on the real capture
+            #   (its anchor reads x -0.001, y 0.006) and NOT on sim, whose anchor is
+            #   (0.689, 0.851) with a yaw of -33 deg. On sim the check was therefore measuring
+            #   a distance from an arbitrary point and could not see an object placed out of
+            #   reach. The sampler writes the anchor into base_delta_ik_perturbed.json.
+            anchors = {}
+            try:
+                _d = json.load(open(os.path.join(run,
+                                                 "base_delta_ik_perturbed.json"))).get("demos", {})
+                for k, v in _d.items():
+                    a = v.get("anchor_sim") or {}
+                    if "x" in a and "y" in a:
+                        anchors[k] = (float(a["x"]), float(a["y"]))
+            except Exception:
+                pass
             rows = {}
             for demo, blk in cen.items():
                 c = blk.get("centroid_sim")
                 if not c:
                     continue
-                # the base sits at the origin of its own odometry frame at the anchor
-                dist_xy = float((c[0] ** 2 + c[1] ** 2) ** 0.5)
+                ax, ay = anchors.get(demo, (0.0, 0.0))
+                dist_xy = float(((c[0] - ax) ** 2 + (c[1] - ay) ** 2) ** 0.5)
                 why = []
                 # TIAGo's arm cannot reach much past ~1 m; the object must be on a surface.
-                if dist_xy > 1.5:
-                    why.append(f"{dist_xy:.2f} m from the base (arm reach is <~1 m)")
+                # The recorded demonstration DID reach it, so a centroid out of reach is a
+                # bridge error, not a property of the capture.
+                if dist_xy > 1.1:
+                    why.append(f"{dist_xy:.2f} m from the base anchor "
+                               f"({ax:.2f}, {ay:.2f}) -- the arm reaches <~1 m, and the "
+                               "recorded demo reached it")
                 if c[2] < 0.2:
                     why.append(f"z = {c[2]:.2f} m (below/at the floor)")
                 if c[2] > 2.0:

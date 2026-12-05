@@ -470,6 +470,26 @@ def _status(args):
             dom = samp.get("dominant")
             print("          !! NO NOVEL VIEWPOINT WAS ACCEPTED, so this run has the origin "
                   "pose and nothing else.")
+            # Check the object's placement BEFORE the envelope. Every candidate base pose is
+            # chosen to face the object, so an object in the wrong place fails the yaw clip
+            # and the projection gate at once, and tuning the envelope cannot fix it.
+            _cen0 = st.get("centroid") or {}
+            _bad0 = {k: v for k, v in _cen0.items()
+                     if isinstance(v, dict) and v.get("implausible")}
+            if _bad0:
+                print("          !! BUT FIRST -- THE OBJECT IS NOT WHERE IT SHOULD BE, and no "
+                      "envelope fixes that:")
+                for k, v in _bad0.items():
+                    print(f"             {k}: {v['centroid_sim']}  "
+                          f"({'; '.join(v['implausible'])})")
+                print("             Candidate base poses are chosen to FACE the object, so a "
+                      "misplaced one")
+                print("             fails the yaw clip and the projection gate together. The "
+                      "odometry->scene")
+                print("             Sim(3) is the usual cause: rebuild it with `momasplat "
+                      "bridge` for THIS demo")
+                print("             and this scene model -- it is per-demo, and a new scene "
+                      "COLMAP is a new gauge.")
             if dom == "yaw_clip":
                 print("          `yaw_clip_deg` refused most draws. Each candidate base pose is "
                       "turned to face")
