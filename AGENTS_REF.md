@@ -1420,6 +1420,20 @@ together.
     momasplat bridge --domain sim --variant sim_scratch_v2 --demo demo_8 \
         --offset 624 --scale 9.6122
 
+**EVERY SHIPPED BRIDGE AUDITED, 2026-12-05, with `bridge --check` (which writes nothing):**
+
+    config             object->eef      object->base
+    real_scratch         0.081 m          0.669 m   within reach
+    sim_scratch          0.176 m          0.821 m   within reach
+    sim_scratch_full     0.017 m          0.654 m   within reach
+    sim_scratch_v2       0.226 m          0.857 m   within reach   (AFTER the rebuild)
+    sim_scratch_v2       0.737 m          1.288 m   OUT OF REACH   (what shipped)
+
+So `sim_scratch_v2` was the only broken one, and it is also the weakest of the four even
+after rebuilding -- 0.226 m against 0.017-0.176 m elsewhere. That tree registers exactly ONE
+scene camera inside demo_8's manipulation window (g1247), so the fit has nothing else to
+anchor on and there is no better frame to choose.
+
 **Blind spot 1: the sampler writes its record only on success.** `base_delta_ik_perturbed.json`
 is written when a pose is accepted, so a run that rejected everything looked like one that
 never ran -- `status` said "sampler not reached". It now parses the `[REJ-STATS]` histogram
