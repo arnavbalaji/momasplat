@@ -1385,6 +1385,24 @@ does not get.
   stage runs -- and the clone is missing a file. Run the stage from a fresh clone, or at minimum
   check where each package resolves from.
 
+### A WALKTHROUGH THAT DROPS `--variant` POINTS THE READER AT OUR DATA
+
+Three reader-facing pages did this -- the quickstart, `notes/reproduce.md` and
+`docs/pipeline.md` -- and each was fixed separately on 2026-12-04/05 because fixing one did not
+prompt a sweep of the others. The shape is always:
+
+    momasplat reconstruct --domain <their config>   # correct, their tree
+    momasplat generate    --domain sim              # OURS, pointing at our artefacts
+
+`--domain` is the capture type and is only ever `sim` or `real`; the reader's own tree is the
+`--variant`, which `momasplat new-variant` writes. `check_docs_commands.py` catches the harder
+version of this (a reconstruction config passed as `--domain`, which the CLI rejects) but NOT
+this one, because `sim` is a perfectly valid value. There is no mechanical check for it --
+when you touch one walkthrough, grep the others:
+
+    grep -rn "momasplat \(bridge\|object-poses\|generate\) --domain \(sim\|real\) " \
+        docs/ notes/ README.md | grep -v variant
+
 ### THE SIX CHECKS TO RUN BEFORE A RELEASE PUSH, AND WHAT EACH ONE CANNOT SEE
 
     python tools/check_untracked_imports.py    a tracked file imports an UNTRACKED sibling

@@ -56,12 +56,16 @@ setsid nohup bash -c 'momasplat reconstruct --domain <config> --step scene --gpu
 ## Per demonstration
 
 ```bash
-momasplat bridge       --domain sim --demo demo_8 --offset <N> --scale <u/m>
-momasplat object-poses --domain sim --demo demo_8
-momasplat generate     --domain sim --demo demo_8 --samples 4 --gpu 0
+momasplat bridge       --domain sim --variant <name> --demo demo_8 --offset <N> --scale <u/m>
+momasplat object-poses --domain sim --variant <name> --demo demo_8
+momasplat generate     --domain sim --variant <name> --demo demo_8 --samples 4 --gpu 0
 momasplat verify       --run <run_name>
 momasplat video        --run <run_name>
 ```
+
+`--domain` is `sim` or `real` and names the *capture type*; your own reconstruction is the
+`--variant`, written for you by `momasplat new-variant`. Leave `--variant` off and these read
+the configs that ship with this repository, which point at our artefacts rather than yours.
 
 `object-poses` writes an overlay beside the object checkpoint — the recorded mask in green, the
 placed model in red. **Look at it.** A score cannot tell you the model is a spray of blobs.
@@ -69,10 +73,10 @@ placed model in red. **Look at it.** A score cannot tell you the model is a spra
 ## Inspecting
 
 ```bash
-momasplat demos  --domain sim          # which demos can be generated, and why not
-momasplat status --run <run_name>      # a generation run
-momasplat status --recon <config>      # a reconstruction, and where the hours are going
-momasplat show   --domain sim          # the fully resolved config
+momasplat demos  --domain sim --variant <name>   # which demos can be generated, and why not
+momasplat status --run <run_name>                # a generation run
+momasplat status --recon <config>                # a reconstruction, and where the hours go
+momasplat show   --domain sim --variant <name>   # the fully resolved config
 ```
 
 ## Configuration
