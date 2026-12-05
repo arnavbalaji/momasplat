@@ -235,3 +235,32 @@ def write(cfg: dict) -> str:
     with open(path, "w") as f:
         yaml.safe_dump(cfg, f, sort_keys=True)
     return path
+
+
+def object_dir_names(recon_cfg: dict):
+    """Name the two directories the object stage writes, from the config that drives it.
+
+    ``run_object_gsplat.py`` builds them as::
+
+        filtered_obj_{object_index}{suffix}_all_{iou_threshold}
+        object_gsplat_results_iou_{iou_threshold}_obj_{object_index}_{suffix}
+
+    This exists because three separate places globbed ``filtered_obj_*`` and took the first or
+    last match instead, and a tree that has had an A/B arm run in it holds more than one. Each
+    picked the wrong arm: `_ensure_object_sparse` created the aligned model in the wrong
+    directory so generation from the suffixed arm failed, `new-variant` wrote a config pointing
+    at another arm's checkpoint, and `status --recon` reported another arm's frame counts.
+    Suffixes are the documented way to run an A/B, so all three were reachable.
+
+    Args:
+        recon_cfg: A loaded reconstruction config.
+
+    Returns:
+        ``(filtered_dir_name, results_dir_name)`` -- names only, not paths.
+    """
+    o = (recon_cfg.get("object") or {})
+    idx = o.get("object_index", 0)
+    sfx = o.get("suffix", "") or ""
+    iou = o.get("iou_threshold", 0.5)
+    return (f"filtered_obj_{idx}{sfx}_all_{iou}",
+            f"object_gsplat_results_iou_{iou}_obj_{idx}_{sfx}")

@@ -108,7 +108,9 @@ def resolve(recon: dict, demo: str, variant: str) -> tuple:
     # SHIPPED directory. Same defect as the one just fixed in reconstruct.py, committed an hour
     # apart -- the lesson is to name a directory from the config that produced it, every time.
     sfx = obj.get("suffix", "") or ""
-    canon_obj = os.path.join(processed, f"filtered_obj_{idx}{sfx}_all_{iou}")
+    from .config import object_dir_names
+    _fil_name, _res_name = object_dir_names(recon)
+    canon_obj = os.path.join(processed, _fil_name)
     obj_data = canon_obj if os.path.isdir(canon_obj) else _one(
         os.path.join(processed, "filtered_obj_*"))
     others = [d for d in sorted(glob.glob(os.path.join(processed, "filtered_obj_*")))
@@ -120,7 +122,7 @@ def resolve(recon: dict, demo: str, variant: str) -> tuple:
                         os.path.basename(obj_data or "-"), idx, sfx, iou))
 
     # The results directory carries the suffix too: object_gsplat_results_iou_{iou}_obj_{i}_{sfx}
-    res = os.path.join(processed, f"object_gsplat_results_iou_{iou}_obj_{idx}_{sfx}")
+    res = os.path.join(processed, _res_name)
     obj_ckpt = (_one(os.path.join(res, "ckpts", "*supportscale.pt"))
                 or _one(os.path.join(res, "ckpts", "*.pt")))
     if obj_ckpt is None and not sfx:

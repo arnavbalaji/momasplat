@@ -617,11 +617,11 @@ def _ensure_object_sparse(cfg: dict) -> None:
         # own `sparse`. Generation then fails in gsplat's loader with "no cameras file found",
         # which is the error this function exists to prevent.
         import glob as _g
+        from .config import object_dir_names
         _o = cfg.get("object") or {}
-        _idx = _o.get("object_index", 0)
-        _sfx = _o.get("suffix", "") or ""
+        _idx, _sfx = _o.get("object_index", 0), (_o.get("suffix", "") or "")
         _iou = _o.get("iou_threshold", 0.5)
-        canon = os.path.join(cfg["input_dir"], f"filtered_obj_{_idx}{_sfx}_all_{_iou}")
+        canon = os.path.join(cfg["input_dir"], object_dir_names(cfg)[0])
         cands = sorted(_g.glob(os.path.join(cfg["input_dir"], "filtered_obj_*")))
         if os.path.isdir(canon):
             root = canon

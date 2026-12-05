@@ -198,9 +198,20 @@ def summarise_recon(cfg: dict) -> dict:
     S["scene"] = scene
 
     obj = {}
+    # Name the directories from the config rather than globbing: a tree with an A/B arm in it
+    # holds more than one, and `fil[-1]` reported the OTHER arm's frame counts and checkpoint
+    # under the shipped config's name.
+    from .config import object_dir_names
+    _fil_name, _res_name = object_dir_names(cfg)
+    _canon = os.path.join(inp, _fil_name)
     fil = sorted(glob.glob(os.path.join(inp, "filtered_obj_*")))
+    if os.path.isdir(_canon):
+        fil = [_canon] + [f for f in fil if f != _canon]
     if fil:
-        root = fil[-1]
+        root = fil[0] if os.path.isdir(_canon) else fil[-1]
+        others = [os.path.basename(f) for f in fil if f != root]
+        if others:
+            obj["other_arms"] = others
         obj["filtered_dir"] = os.path.basename(root)
         obj["submitted_frames"] = _count(os.path.join(root, "images", "*"))
         try:
@@ -217,7 +228,10 @@ def summarise_recon(cfg: dict) -> dict:
                     obj["sim3_ransac"] = line.split("] ")[-1].strip()
                 if "Mean Camera Center Error" in line:
                     obj["sim3_cam_err"] = line.split(": ")[-1].strip()
+    _res = os.path.join(inp, _res_name)
     gres = sorted(glob.glob(os.path.join(inp, "object_gsplat_results*")))
+    if os.path.isdir(_res):
+        gres = [_res]
     if gres:
         cks = glob.glob(os.path.join(gres[-1], "ckpts", "ckpt_*.pt"))
         if cks:
@@ -266,6 +280,11 @@ def render_recon(s: dict) -> None:
           f"{o.get('submitted_frames', 0)} frames submitted, "
           f"{o.get('ba_registered', '?')} BA-registered, "
           f"ckpt {o.get('object_ckpt') or 'none yet'}")
+    if o.get("other_arms"):
+        # Say so, because every number on the line above belongs to ONE of them and the
+        # directories sit side by side.
+        print(f"       (this config's arm; {len(o['other_arms'])} other object arm(s) in this "
+              f"tree: {', '.join(o['other_arms'])})")
     if o.get("sim3_ransac"):
         print(f"       6.3 Sim(3): {o['sim3_ransac']}")
         # The stage exits 0 whatever the inlier count is, so report it. Judge the result by
