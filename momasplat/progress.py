@@ -27,12 +27,25 @@ def summarise(run: str) -> dict:
             d = json.load(open(sp)).get("demos", {})
             per = {k: len(v.get("samples", [])) for k, v in d.items()}
             reach = {k: sum(1 for s in v.get("samples", []) if s.get("reachable")) for k, v in d.items()}
-            out["stages"]["sampler"] = {"samples": per, "reachable": reach,
-                                        "warn": "sampler drew ZERO" if not any(per.values()) else None}
+            samp = {"samples": per, "reachable": reach,
+                    "warn": "sampler drew ZERO" if not any(per.values()) else None}
+            # Attach the rejection histogram whatever the branch: a samples file holding zero
+            # samples is the SAME event as no samples file, and in both cases the only record
+            # of why is the subprocess log.
+            rej = _rejection_stats(run)
+            if rej:
+                samp.update(rej)
+            out["stages"]["sampler"] = samp
         except Exception as e:
             out["stages"]["sampler"] = {"error": str(e)[:120]}
     else:
-        out["stages"]["sampler"] = {"status": "not reached"}
+        # ★ The sampler writes base_delta_ik_perturbed.json only when it ACCEPTS something, so
+        #   a run that drew and rejected everything looked identical to one that never ran --
+        #   "not reached" -- while the only record was one line in a subprocess log. That run
+        #   still renders the origin and writes an h5, so it looks like a success with fewer
+        #   poses than asked for. Read the histogram instead.
+        rej = _rejection_stats(run)
+        out["stages"]["sampler"] = rej or {"status": "not reached"}
 
     # 1b. Is the object centroid plausible?
     # Every candidate base pose is chosen to face the centroid, so a centroid in the wrong
@@ -296,3 +309,45 @@ def render_recon(s: dict) -> None:
                       "UNFITTED and judge by `object-poses`' IoU, not by this residual.")
         except Exception:
             pass
+
+def _rejection_stats(run: str):
+    """Parse the sampler's `[REJ-STATS]` line out of the IK subprocess logs.
+
+    Args:
+        run: A generation run directory.
+
+    Returns:
+        Dict with ``draws``, ``accepted``, the per-reason counts and the dominant reason, or
+        None when no log carries the line.
+    """
+    logs = sorted(glob.glob(os.path.join(run, "logs", "ik_subprocess_*.log")),
+                  key=os.path.getmtime, reverse=True)
+    for lg in logs:
+        line = None
+        try:
+            for ln in open(lg, encoding="utf-8", errors="replace"):
+                if "[REJ-STATS]" in ln:
+                    line = ln.strip()
+        except OSError:
+            continue
+        if not line:
+            continue
+        head = line.split("|")[0]
+        vals = {}
+        for tok in head.replace("[REJ-STATS]", "").split():
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                try:
+                    vals[k] = int(v)
+                except ValueError:
+                    pass
+        if "draws" not in vals:
+            continue
+        reasons = {k: v for k, v in vals.items()
+                   if k not in ("draws", "accepted") and v}
+        out = {"draws": vals["draws"], "accepted": vals.get("accepted", 0),
+               "reasons": reasons, "line": line}
+        if reasons:
+            out["dominant"] = max(reasons, key=reasons.get)
+        return out
+    return None

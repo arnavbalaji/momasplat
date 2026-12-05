@@ -177,6 +177,23 @@ def _gen(args):
                    "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
             env[_v] = _nt
         print(f"[momasplat] thread cap {_nt} (MOMASPLAT_NUM_THREADS=-1 to lift)")
+
+    # The sampler draws the base yaw from U(-base_yaw_perturb_deg, +base_yaw_perturb_deg) and
+    # then REJECTS anything beyond yaw_clip_deg. Drawing from a wider distribution than the
+    # gate accepts wastes that fraction of every run by construction, and when the remaining
+    # band is also squeezed by the projection gate the run can accept NOTHING and still look
+    # like a success: it renders the origin and writes one h5.
+    _byp = float(cfg.get("base_yaw_perturb_deg", 0.0) or 0.0)
+    _clip = float(cfg.get("yaw_clip_deg", 0.0) or 0.0)
+    if _byp > 0 and _clip > 0 and _byp > _clip * 1.05:
+        _waste = 100.0 * (1.0 - _clip / _byp)
+        print(f"[momasplat] warning: base_yaw_perturb_deg is {_byp:g} but yaw_clip_deg is "
+              f"{_clip:g}, so the sampler draws")
+        print(f"[momasplat]   yaws it then refuses -- about {_waste:.0f}% of draws are rejected "
+              "before anything else is")
+        print("[momasplat]   checked. Set them to the same value, or raise the clip. "
+              "`momasplat status --run <run>`")
+        print("[momasplat]   prints the rejection histogram afterwards.")
     # Not a global switch. The metric rebuild is for COLMAP-unit, non-gravity-aligned scenes;
     # forcing it on an already-metric Z-up scene sends the novel cameras into unrendered
     # space. Driven by the domain config.
@@ -393,7 +410,13 @@ def _status(args):
     print(f"  dir  {s['path']}\n")
 
     samp = st.get("sampler", {})
-    if "samples" in samp:
+    # A samples file holding zero samples and no samples file at all are the same event, and
+    # the block below reports it properly from the rejection histogram. Do not print the thin
+    # "0 drawn, 0 reachable" line as well.
+    _zero_with_stats = samp.get("draws") is not None and not samp.get("accepted")
+    _printed = False
+    if "samples" in samp and not _zero_with_stats:
+        _printed = True
         tot = sum(samp["samples"].values()); rea = sum(samp["reachable"].values())
         mark = "!!" if rea == 0 else "ok"
         print(f"  [{mark}] sampler    {tot} drawn, {rea} reachable")
@@ -414,7 +437,39 @@ def _status(args):
                 print("             Usual cause: a Sim(3) fitted on a DIFFERENT demo (it is per-demo).")
             else:
                 print("          Lower `uniform_range` so poses stay inside the reach envelope.")
-    else:
+    if _zero_with_stats:
+        _printed = True
+        # The sampler ran and accepted nothing, so it wrote no samples file. That renders the
+        # origin and nothing else, which reads as a thin success rather than a failure.
+        acc, draws = samp.get("accepted", 0), samp["draws"]
+        print(f"  [{'ok' if acc else '!!'}] sampler    {acc} of {draws} draws accepted")
+        if samp.get("reasons"):
+            print("          rejected: " + ", ".join(f"{k}={v}" for k, v in
+                                                     sorted(samp["reasons"].items(),
+                                                            key=lambda kv: -kv[1])))
+        if not acc:
+            dom = samp.get("dominant")
+            print("          !! NO NOVEL VIEWPOINT WAS ACCEPTED, so this run has the origin "
+                  "pose and nothing else.")
+            if dom == "yaw_clip":
+                print("          `yaw_clip_deg` refused most draws. Each candidate base pose is "
+                      "turned to face")
+                print("          the object, so a nearby object means a small translation is "
+                      "already a large")
+                print("          turn: at 0.55 m, 8 cm sideways is ~8 deg. Raise `yaw_clip_deg` "
+                      "or lower")
+                print("          `uniform_range` -- they trade against each other.")
+            elif dom == "proj_uv":
+                print("          The object projected outside `proj_reject_u_range` / "
+                      "`proj_reject_v_range`.")
+            elif dom == "h1_prac":
+                print("          The head could not be aimed at the object within its joint "
+                      "limits.")
+            elif dom == "min_cam_xy":
+                print("          Candidate cameras fell too close to the recorded one to be "
+                      "novel.")
+            print(f"          raw: {samp.get('line','')}")
+    if not _printed:
         print(f"  [..] sampler    {samp.get('status','pending')}")
 
     ik = st.get("ik", {})
