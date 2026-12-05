@@ -1086,6 +1086,39 @@ early, so `make_combined_plot_anchored_with_thumbs.py`, which IS shipped, never 
   sets `auto_viz: false` beside the `auto_viz_sample: false` that was already there. Verified on
   all four domain/variant combinations.
 
+## BOTH ENVIRONMENTS BUILD FROM A CLONE -- 2026-12-05
+
+The release claims "max 2 environments". Both are now verified from the dress-rehearsal clone,
+in throwaway environments, with nothing on this machine reused.
+
+**Generation (`momasplat_gen`), the documented order of docs/install.md:**
+
+    conda create -n <env> python=3.10 pip setuptools   then BEHAVIOR-1K setup.sh   SETUP_RC=0
+      -> left torch 2.14.1+cu130, cuda_available False, EVERY TIME (setup.sh installs the
+         pinned torch only under --new-env, and the documented order creates the env itself)
+    python install.py --fix-torch --no-checkpoints                                INSTALL_RC=0
+      -> every component [ok], 22 builds
+    import omnigibson, torch   ->  omnigibson imports | torch 2.6.0+cu124 cuda True
+    tools/check_missing_deps.py                                                     DEPS_RC=0
+
+  ⇒ So Isaac survives having torch replaced under it, which docs/install.md asserted and
+    nothing had ever run.
+
+**Policy learning (`momasplat_il`), the documented order of docs/policy-learning.md:**
+
+    conda env create -f env/environment-il.yml                                    CREATE_RC=0
+    python install.py --il                                                            IL_RC=0
+      -> [ok] pip / torch 2.7.0 / imitation / wandb >= 0.15
+      -> "Everything install.py installs is present."
+    import imitation.scripts.train                                                IMPORT_RC=0
+      -> torch 2.7.0+cu126 | numpy 2.2.6 | wandb 0.28.2
+
+  ⇒ That is the combination these notes already record as the tested one, reached from the
+    shipped spec rather than from an environment that happened to exist here. The spec's two
+    historical traps -- `imitation==0.0.1` from `conda env export` (a DIFFERENT PyPI project)
+    and the `-e git+...` line from `pip freeze` (which discards the four patched files) --
+    stay fixed.
+
 ## THE DOCUMENTED INSTALL IS VERIFIED END TO END, INCLUDING ISAAC -- FOR THE FIRST TIME
 
 2026-12-03, after the two defects below were fixed. Fresh conda environment, BEHAVIOR-1K with
