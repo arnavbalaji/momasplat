@@ -694,12 +694,26 @@ def _bridge_cmd(args):
               "not meaningful. Pick a later --frame.")
 
     scale = args.scale
-    if scale is None:
+    # In --check mode the scale comes from the file being audited, so demanding it would make
+    # the flag unusable for the thing it exists to do.
+    if scale is None and not getattr(args, "check_only", False):
         raise SystemExit("momasplat: pass --scale (scene COLMAP units per metre). Measured on "
                          "the real capture: 8.67 from demo_46, 11.31 from demo_120 -- they "
                          "disagree by 30%, so there is no safe default. See docs/troubleshooting.md")
-    s3 = _bridge.build(c2w[k], base, float(hj[0]), float(hj[1]), torso, scale,
-                       t_base_xtion_optical)
+    if getattr(args, "check_only", False):
+        # Audit the bridge this config already names, without replacing it. A bridge is easy
+        # to get wrong and silent when it is, and overwriting one to find out whether it was
+        # good destroys the evidence.
+        _ex = cfg.get("sim3_json")
+        if not _ex or not os.path.isfile(_ex):
+            raise SystemExit(f"momasplat bridge --check: {_ex or 'sim3_json'} is not there, so "
+                             "there is nothing to check. Run without --check to build one.")
+        with open(_ex) as _f:
+            s3 = json.load(_f)
+        print(f"[momasplat] --check: reading {_ex} (nothing will be written)")
+    else:
+        s3 = _bridge.build(c2w[k], base, float(hj[0]), float(hj[1]), torso, scale,
+                           t_base_xtion_optical)
 
     # The variant belongs in the filename: it is the same domain against a different scene
     # reconstruction, so its bridge is a different transform and a shared name would have the
@@ -709,12 +723,13 @@ def _bridge_cmd(args):
     _tag = args.domain if not _v else (_v if _v.startswith(args.domain + "_")
                                        else f"{args.domain}_{_v}")
     out = args.out or os.path.join(cfg["root"], "runs", f"sim3_{_tag}_{args.demo}.json")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    with open(out, "w") as f:
-        json.dump(s3, f, indent=1)
-    print(f"[momasplat] wrote {out}  (scale {scale}, delta_scale {s3['delta_scale']})")
-    print(f"[momasplat] point `sim3_json` in configs/"
-          f"{args.variant if getattr(args, 'variant', None) else args.domain}.yaml at it.")
+    if not getattr(args, "check_only", False):
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "w") as f:
+            json.dump(s3, f, indent=1)
+        print(f"[momasplat] wrote {out}  (scale {scale}, delta_scale {s3['delta_scale']})")
+        print(f"[momasplat] point `sim3_json` in configs/"
+              f"{args.variant if getattr(args, 'variant', None) else args.domain}.yaml at it.")
 
     # ---- CHECK: back-project the object into the robot's frame and see whether it lands in the
     # hand. Prefer the object-pose file the run will actually use: it encodes the placement
@@ -1039,6 +1054,8 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--offset", type=int,
                    help="LOCAL = GLOBAL - offset for this demo. Derived from "
                         "global_start_end_frames.json when omitted; a wrong value is silent")
+    b.add_argument("--check", action="store_true", dest="check_only",
+                   help="score the bridge this config already names, and write nothing")
     b.add_argument("--frame", type=int,
                    help="global frame to anchor on (default: the last registered one)")
     b.add_argument("--scale", type=float,

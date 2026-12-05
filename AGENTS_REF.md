@@ -1430,9 +1430,22 @@ distance from the ORIGIN of the odometry frame, which is right on real (anchor x
 y 0.006) and wrong on sim (anchor 0.689, 0.851 at -33 deg). On sim it was measuring from an
 arbitrary point and could not see an object out of reach.
 
-**Blind spot 3: `bridge`'s own check is object-to-HAND.** Both bridges pass it -- the old one
-reads 0.226 m from the FK end effector. Distance from the hand and distance from the BASE are
-different quantities, and only the second is what the sampler needs. `bridge` now prints both.
+**Blind spot 3 was NOT what I first wrote, and the correction is the useful part.** I recorded
+that `bridge`'s object-to-hand check passed on both bridges, quoting 0.226 m. That figure is the
+REBUILT bridge's -- I had already overwritten the file before measuring. Scored properly, with
+`bridge --check` against each file in turn:
+
+    OLD (shipped)   0.737 m from the eef  -> "TOO FAR"      1.288 m from base  OUT OF REACH
+    NEW (rebuilt)   0.226 m from the eef  -> "plausible"    0.857 m from base  within reach
+
+So the existing check was never blind to it. **The real gap is that nothing re-ran it**: there
+was no way to score a bridge a config already names without overwriting it, which destroys the
+evidence you are trying to gather. `bridge --check` does that now, and the base-reach line is
+still worth having because it names the consequence for the sampler rather than leaving the
+reader to infer it.
+
+⇒ MEASURE BEFORE YOU REPLACE. I overwrote the artefact and then described the state it had
+  been in from memory, and got it backwards.
 
 ★ **AND A SECOND, REAL, NON-BINDING DEFECT FOUND ON THE WAY.** `base.yaml` draws the base yaw
   from U(-20, +20) deg while `sim_scratch_v2.yaml` gates at 8, so ~60% of draws are refused
