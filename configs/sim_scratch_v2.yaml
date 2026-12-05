@@ -81,4 +81,9 @@ cam_offset_json:   null
 uniform_range: 0.08
 yaw_clip_deg: 8
 
+# Draw the base yaw from the same band the clip accepts. base.yaml ships 20, and a draw
+# distribution wider than the gate throws that fraction of every run away before anything else
+# is checked -- 20 against a clip of 8 is 60%, measured here as yaw_clip=52 of 80 draws.
+base_yaw_perturb_deg: 8
+
 default_demo: demo_8
