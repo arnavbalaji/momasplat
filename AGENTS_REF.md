@@ -1417,9 +1417,13 @@ does not get.
   gave SEVEN false positives against TWO real findings -- `bin/nvcc` is inside CUDA_HOME,
   `scripts/train.py` is the training repo's own file named in a table about that repo, and
   `third_party/vggt-object-reconstruction` sits in a commented-out line that says DROPPED.
-  It also skips commented-out commands and glob stems. The two real findings were
-  `docs/MODIFICATIONS.md` and `docs/GIT_SETUP.md`, both renamed into `notes/` long ago and
-  still named by their old paths in two other notes.
+  It also skips commented-out commands and glob stems. The two real findings were the old
+  `MODIFICATIONS.md` and `GIT_SETUP.md` names under the docs directory, both renamed into
+  `notes/` long ago and still named by their old paths in two other notes.
+★ **IT CANNOT TELL A PATH YOU ARE RECOMMENDING FROM ONE YOU ARE DESCRIBING**, which is why the
+  sentence above is phrased the way it is: writing those two names as literal paths makes this
+  checker flag its own documentation. That is inherent to a text scan, not a bug to fix -- when
+  you need to name a path that is gone, do not write it as a path.
 
 ★ **THEY ARE NOT REDUNDANT, AND 2026-12-03 PROVED IT THE EXPENSIVE WAY.** Generation failed
   from a clone on a hardcoded `/data-local/arnavb21/pipeline-momasplat`. `check_hardcoded_paths`

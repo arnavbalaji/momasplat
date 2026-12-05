@@ -6,6 +6,10 @@ command and for nobody here, because the file is still on this machine under its
 some other checkout. This reads every markdown file the release ships and checks that each
 repo-relative path it mentions exists.
 
+It cannot tell a path you are recommending from one you are describing: a note explaining that
+`docs/OLD_NAME.md` was renamed reads the same to a text scan as a page telling you to open it.
+When you need to name a path that is gone, do not write it as a path.
+
 Deliberately narrow, because a loose rule would drown in false positives: only paths beginning
 with one of this repository's own top-level directories are checked. Output paths (`runs/...`),
 anything holding a placeholder, and paths inside a capture are not this repository's to

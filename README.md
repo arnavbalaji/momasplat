@@ -30,9 +30,14 @@ conda create -n momasplat_gen python=3.10 pip setuptools -c conda-forge -y && co
 (cd third_party/BEHAVIOR-1K && ./setup.sh --omnigibson --bddl --dataset --cuda-version 12.4)
 
 python install.py --dry-run      # every command, run none of them
-python install.py
+python install.py --fix-torch    # drop --fix-torch if torch is already 2.6.0+cu124
 momasplat check                  # what is missing, and what for
 ```
+
+`--fix-torch` is needed almost every time: BEHAVIOR-1K installs the pinned
+`torch==2.6.0+cu124` only under `--new-env`, so an environment you created yourself ends up on
+whatever `isaacsim` resolves — measured at 2.14.1+cu130, with `torch.cuda.is_available()`
+False. `install.py` refuses to build against it and that flag puts the pin back.
 
 **[Full instructions →](https://arnavbalaji.github.io/momasplat/install/)** ·
 [Quickstart](https://arnavbalaji.github.io/momasplat/quickstart/) ·
