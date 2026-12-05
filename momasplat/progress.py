@@ -82,7 +82,13 @@ def summarise(run: str) -> dict:
     vids = sorted(glob.glob(os.path.join(run, "videos", "*", "*.mp4")))
     out["stages"]["video"] = {"count": len(vids), "files": [os.path.basename(v) for v in vids[:12]]}
     h5s = sorted(glob.glob(os.path.join(run, "h5_saved", "*.h5")))
-    out["stages"]["h5"] = {"count": len(h5s)}
+    out["stages"]["h5"] = {"count": len(h5s),
+                           "files": [os.path.basename(h) for h in h5s[:12]]}
+    # The EXPORTED composites, which are the thing to watch. `videos/` above is the Isaac
+    # render with no scene or object in it; these come from `momasplat video`.
+    exported = sorted(glob.glob(os.path.join(run, "demo_videos", "*.mp4")))
+    out["stages"]["exported"] = {"count": len(exported),
+                                 "files": [os.path.basename(v) for v in exported[:12]]}
     frames = glob.glob(os.path.join(run, "frames", "**", "*.png"), recursive=True)
     out["stages"]["composite"] = {"frames": len(frames)}
 

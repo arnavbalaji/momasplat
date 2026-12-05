@@ -426,9 +426,20 @@ def _status(args):
     else:
         print(f"  [..] IK        {ik.get('status','pending')}")
 
-    print(f"  [{'ok' if st['video']['count'] else '..'}] videos     {st['video']['count']}")
-    for f in st["video"]["files"]:
+    # `videos/` is the ISAAC RENDER -- the robot alone, no scene and no object. It is easy to
+    # mistake for the output, so it is labelled and the real deliverables come first.
+    h5 = st.get("h5", {})
+    print(f"  [{'ok' if h5.get('count') else '..'}] demos      {h5.get('count', 0)} h5 "
+          f"(the generated demonstrations)")
+    for f in h5.get("files", []):
         print(f"         {f}")
+    ex = st.get("exported", {})
+    if ex.get("count"):
+        print(f"  [ok] mp4        {ex['count']} exported  (demo_videos/)")
+    else:
+        print("  [..] mp4        none yet -- `momasplat video --run <run>` writes them")
+    print(f"  [{'ok' if st['video']['count'] else '..'}] isaac      "
+          f"{st['video']['count']} robot-layer render(s) in videos/ -- NOT the output")
     age = s.get("last_output_age_s")
     if age is not None:
         m = age // 60
