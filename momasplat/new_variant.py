@@ -267,6 +267,13 @@ def render(vals: dict, recon_name: str, demo: str, gauge_note: str) -> str:
           "# the poses are reachable -- too wide silently yields nothing.",
           "uniform_range: 0.08",
           "yaw_clip_deg: 8",
+          "",
+          "# Draw the base yaw from the SAME band the clip accepts. base.yaml ships 20 deg,",
+          "# and a draw distribution wider than the gate throws that fraction of every run",
+          "# away before anything else is checked -- 20 against a clip of 8 is 60%, which on",
+          "# one sim tree was enough to accept nothing at all and still exit 0.",
+          "base_yaw_perturb_deg: 8",
+          "",
           f"default_demo: {demo}",
           ""]
     return "\n".join(L)
